@@ -5,6 +5,7 @@
 #include "PsnAuth.h"
 #include "PsnHosts.h"
 #include "ProfileWriter.h"
+#include "HolepunchLink.h"
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -75,6 +76,19 @@ int main(int argc, char** argv) {
         std::printf("profile=%s\n", w.path.string().c_str());
         return 0;
     }
-    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile> [--fixture DIR] ...\n");
+    if(a.cmd == "link") {
+        LinkOptions o;
+        o.accessToken = a.has("no-token") ? "" : a.get("access-token", a.has("dry-run") ? "fixture-access" : "");
+        o.duidHex = a.get("duid"); o.dryRun = a.has("dry-run"); o.fixtureDir = a.get("fixture");
+        o.timeoutMs = std::stoi(a.get("timeout-ms", "20000"));
+        HolepunchLink link;
+        auto t0 = std::chrono::steady_clock::now();
+        auto r = link.open(o);
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        if(!r.ok) { std::printf("link=failed stage=%s elapsed_ms=%lld\n", r.stage.c_str(), (long long)ms); return fail(r.error); }
+        std::printf("link=%s elapsed_ms=%lld\n", r.stage.c_str(), (long long)ms);
+        return 0;
+    }
+    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile|link> [--fixture DIR] ...\n");
     return 1;
 }

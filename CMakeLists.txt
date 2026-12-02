@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -86,3 +86,6 @@ set_tests_properties(profile.write.roundtrip PROPERTIES PASS_REGULAR_EXPRESSION 
 add_test(NAME profile.write.keeps_existing COMMAND vpr_tests profile_keeps_existing)
 set_tests_properties(profile.write.keeps_existing PROPERTIES PASS_REGULAR_EXPRESSION "existing=untouched" TIMEOUT 10)
 vpr_fail(profile.write.bad_host profile --dir ${CMAKE_BINARY_DIR}/profile_test --host "bad host!")
+vpr_test(link.open.prepared "link=prepared" link --dry-run --fixture ${FX}/session_ok --duid TESTDUID)
+vpr_fail(link.open.notoken link --dry-run --no-token --duid TESTDUID)
+vpr_fail(link.open.timeout link --dry-run --fixture ${FX}/session_no_answer --duid TESTDUID --timeout-ms 2000)
