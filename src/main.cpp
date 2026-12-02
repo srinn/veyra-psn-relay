@@ -6,8 +6,10 @@
 #include "PsnHosts.h"
 #include "ProfileWriter.h"
 #include "HolepunchLink.h"
+#include "PsnRegist.h"
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -31,6 +33,14 @@ Args parse(int argc, char** argv) {
 }
 std::unique_ptr<HttpClient> http(const Args& a) { return a.has("fixture") ? makeFixtureHttp(a.get("fixture")) : makeCurlHttp(); }
 int fail(const std::string& why) { std::printf("error=%s\n", why.c_str()); return 2; }
+// --dry-run 용: 네트워크 없이 고정 응답을 곧바로 준다
+struct DryRegist : RegistBackend {
+    bool start(const std::array<std::uint8_t, 8>&, RegistDone done) override {
+        RegistHostData d; std::memcpy(d.rpRegistKey, "00000000", 8); d.rpKey[0] = 1; std::memcpy(d.nickname, "DRY-PS5", 7);
+        done(RegistOutcome::Success, &d); return true;
+    }
+    void stop() override {}
+};
 }
 
 int main(int argc, char** argv) {
@@ -89,6 +99,33 @@ int main(int argc, char** argv) {
         std::printf("link=%s elapsed_ms=%lld\n", r.stage.c_str(), (long long)ms);
         return 0;
     }
-    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile|link> [--fixture DIR] ...\n");
+    if(a.cmd == "regist") {
+        RegistOptions ro; ro.timeoutMs = std::stoi(a.get("timeout-ms", "15000"));
+        if(!a.has("no-account")) {
+            std::string id = a.get("account-id", a.has("dry-run") ? "1234567890123456789" : "");
+            ro.haveAccount = parseAccountId(id, ro.accountId);
+            if(!ro.haveAccount && !id.empty()) return fail("bad account id");
+        }
+        auto report = [](const RegistResult& r) {
+            if(!r.ok) return fail(r.error);
+            int klen = 0; while(klen < 16 && r.keys.registKey[klen]) ++klen;
+            // 키 값은 출력하지 않는다(길이·종류만)
+            std::printf("keys=ok regist_key_len=%d morning_len=16 key_type=%u mac=%s nickname=%s elapsed_ms=%lld\n",
+                        klen, r.keys.keyType, r.keys.mac.c_str(), r.keys.nickname.c_str(), r.elapsedMs);
+            return 0;
+        };
+        if(a.has("dry-run")) { DryRegist b; PsnRegist p(b); return report(p.registerOverRudp(ro)); }
+        if(!ro.haveAccount) return fail("no account id");
+        LinkOptions o;
+        o.accessToken = a.get("access-token"); o.duidHex = a.get("duid");
+        o.timeoutMs = std::stoi(a.get("link-timeout-ms", "20000"));
+        HolepunchLink link;
+        auto lr = link.open(o);
+        if(!lr.ok) { std::printf("link=failed stage=%s\n", lr.stage.c_str()); return fail(lr.error); }
+        auto b = makeChiakiRegistBackend(link.session(), link.rudp());
+        PsnRegist p(*b);
+        return report(p.registerOverRudp(ro));
+    }
+    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile|link|regist> [--fixture DIR] ...\n");
     return 1;
 }

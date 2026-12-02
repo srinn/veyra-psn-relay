@@ -2,6 +2,7 @@
 #include "ProfileWriter.h"
 #include "DataBridge.h"
 #include "CtrlBridge.h"
+#include "PsnRegist.h"
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -208,6 +209,51 @@ int ctrlBridgeCase(const std::string& c, bool expectAccept) {
     stop = true; th.join();
     return rc;
 }
+
+// ---- PSN 재등록 시험: 가짜 PS5 가 delayMs 뒤에 등록 응답을 준다 ----
+struct FakeRegist : RegistBackend {
+    int delayMs = 10; bool succeed = true;
+    std::array<std::uint8_t, 8> gotAccount{};
+    std::thread th;
+    std::atomic<bool> stopped{false};
+    bool start(const std::array<std::uint8_t, 8>& acc, RegistDone done) override {
+        gotAccount = acc;
+        th = std::thread([this, done] {
+            auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(delayMs);
+            while(std::chrono::steady_clock::now() < until) { if(stopped) { done(RegistOutcome::Canceled, nullptr); return; } pause(5); }
+            RegistHostData d;
+            std::memcpy(d.rpRegistKey, "3f2a9c1b", 8);
+            for(int i = 0; i < 16; ++i) d.rpKey[i] = std::uint8_t(0xa0 + i);
+            d.rpKeyType = 2;
+            const std::uint8_t mac[6] = {0x5c, 0x84, 0x3c, 0x3e, 0xec, 0x75}; std::memcpy(d.serverMac, mac, 6);
+            std::memcpy(d.nickname, "PS5-123", 7);
+            done(succeed ? RegistOutcome::Success : RegistOutcome::Failed, succeed ? &d : nullptr);
+        });
+        return true;
+    }
+    void stop() override { stopped = true; }
+    ~FakeRegist() override { stopped = true; if(th.joinable()) th.join(); }
+};
+int registCase(const std::string& c) {
+    FakeRegist f;
+    RegistOptions o; o.haveAccount = parseAccountId("1234567890123456789", o.accountId);
+    if(c == "regist_rudp_slow") { f.delayMs = 1500; o.timeoutMs = 3000; }
+    else if(c == "regist_rudp_timeout") { f.delayMs = 2000; o.timeoutMs = 300; }
+    else if(c == "regist_rudp_failed") { f.succeed = false; }
+    else { o.timeoutMs = 3000; }
+    PsnRegist p(f);
+    auto r = p.registerOverRudp(o);
+    if(!r.ok) { std::printf("error=%s elapsed_ms=%lld\n", r.error.c_str(), r.elapsedMs); return 2; }
+    std::array<std::uint8_t, 16> wantKey{}; std::memcpy(wantKey.data(), "3f2a9c1b", 8);
+    bool morningOk = true; for(int i = 0; i < 16; ++i) morningOk = morningOk && r.keys.morning[i] == std::uint8_t(0xa0 + i);
+    // 1234567890123456789 = 0x112210F47DE98115 → 리틀엔디언
+    const std::uint8_t wantAcc[8] = {0x15, 0x81, 0xe9, 0x7d, 0xf4, 0x10, 0x22, 0x11};
+    bool accOk = std::memcmp(f.gotAccount.data(), wantAcc, 8) == 0;
+    bool ok = r.keys.registKey == wantKey && morningOk && r.keys.keyType == 2 && r.keys.mac == "5c843c3eec75" && r.keys.nickname == "PS5-123" && accOk;
+    bool slowOk = c != "regist_rudp_slow" || r.elapsedMs >= 1400;
+    std::printf("keys=%s account=%s elapsed_ms=%lld\n", ok && slowOk ? "ok" : "bad", accOk ? "ok" : "bad", r.elapsedMs);
+    return ok && slowOk ? 0 : 2;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -247,6 +293,7 @@ int main(int argc, char** argv) {
         bool expectForward = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-forward") expectForward = true;
         return dataBridgeCase(c, expectForward);
     }
+    if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
     if(c.rfind("ctrl_bridge", 0) == 0) {
         bool expectAccept = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-accept") expectAccept = true;
         return ctrlBridgeCase(c, expectAccept);
