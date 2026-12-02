@@ -1,0 +1,70 @@
+// vpr — Veyra PSN 홀펀칭 중계 도우미
+// 출력은 key=value 한 줄씩. 토큰 원문은 절대 출력하지 않는다(길이만).
+#include "Http.h"
+#include "PsnAccount.h"
+#include "PsnAuth.h"
+#include "PsnHosts.h"
+#include <chrono>
+#include <cstdio>
+#include <map>
+#include <string>
+
+using namespace vpr;
+namespace {
+std::int64_t nowSec() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+struct Args {
+    std::string cmd; std::map<std::string, std::string> kv;
+    bool has(const char* k) const { return kv.count(k) > 0; }
+    std::string get(const char* k, const std::string& d = "") const { auto it = kv.find(k); return it == kv.end() ? d : it->second; }
+};
+Args parse(int argc, char** argv) {
+    Args a; if(argc > 1) a.cmd = argv[1];
+    for(int i = 2; i < argc; ++i) {
+        std::string k = argv[i];
+        if(k.rfind("--", 0) != 0) continue;
+        k = k.substr(2);
+        if(i + 1 < argc && std::string(argv[i + 1]).rfind("--", 0) != 0) a.kv[k] = argv[++i]; else a.kv[k] = "1";
+    }
+    return a;
+}
+std::unique_ptr<HttpClient> http(const Args& a) { return a.has("fixture") ? makeFixtureHttp(a.get("fixture")) : makeCurlHttp(); }
+int fail(const std::string& why) { std::printf("error=%s\n", why.c_str()); return 2; }
+}
+
+int main(int argc, char** argv) {
+    auto a = parse(argc, argv);
+    if(a.cmd == "login-url") { std::printf("%s\n", loginUrl().c_str()); return 0; }
+    if(a.cmd == "exchange") {
+        auto h = http(a);
+        auto r = exchangeAuthCode(*h, a.get("redirect"), nowSec());
+        if(!r.ok) return fail(r.error);
+        std::printf("access_token_len=%zu refresh_token_len=%zu expires_in=%lld\n", r.tokens.access.size(), r.tokens.refresh.size(), (long long)(r.tokens.expiresAt - nowSec()));
+        return 0;
+    }
+    if(a.cmd == "refresh") {
+        auto h = http(a);
+        PsnTokens cur; cur.access = "fixture-access"; cur.refresh = a.get("refresh-token", "fixture-refresh");
+        cur.expiresAt = nowSec() + std::stoll(a.get("expires-in", "0"));
+        auto r = refreshToken(*h, cur, nowSec());
+        if(!r.ok) return fail(r.error);
+        std::printf("refreshed=%d expires_in=%lld\n", r.refreshed ? 1 : 0, (long long)(r.tokens.expiresAt - nowSec()));
+        return 0;
+    }
+    if(a.cmd == "account") {
+        auto h = http(a);
+        auto r = fetchAccountId(*h, a.get("access-token", a.has("fixture") ? "fixture-access" : ""));
+        if(!r.ok) return fail(r.error);
+        std::printf("account_id_b64=%s\n", r.accountIdBase64.c_str());
+        return 0;
+    }
+    if(a.cmd == "hosts") {
+        auto h = http(a);
+        auto r = listHosts(*h, a.get("access-token", a.has("fixture") ? "fixture-access" : ""));
+        if(!r.ok) return fail(r.error);
+        std::printf("hosts=%zu\n", r.hosts.size());
+        for(auto& x : r.hosts) std::printf("host name=%s duid=%s remoteplay=%d\n", x.name.c_str(), x.duid.c_str(), x.remotePlay ? 1 : 0);
+        return 0;
+    }
+    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts> [--fixture DIR] ...\n");
+    return 1;
+}
