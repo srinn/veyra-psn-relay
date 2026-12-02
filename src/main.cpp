@@ -8,6 +8,7 @@
 #include "HolepunchLink.h"
 #include "PsnRegist.h"
 #include "Serve.h"
+#include "TokenStore.h"
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -64,9 +65,38 @@ int cmdServe(const Args& a, const char* argv0) {
         if(o.accessToken.empty()) { const char* e = std::getenv("VPR_ACCESS_TOKEN"); if(e) o.accessToken = e; }
         if(o.accessToken.empty() && o.dryRun) o.accessToken = "fixture-access";
     }
+    if(o.accessToken.empty() && !a.has("no-token") && !o.dryRun) {
+        TokenStore ts(a.has("token-file") ? std::filesystem::path(a.get("token-file")) : TokenStore::defaultPath());
+        std::string err; auto t = ts.load(&err);
+        if(!t) return fail("token " + err + " (vpr login-url 로 로그인한 뒤 vpr exchange --redirect URL)");
+        if(t->expiresAt - nowSec() < 300) {
+            auto h = makeCurlHttp();
+            auto rr = refreshToken(*h, *t, nowSec());
+            if(!rr.ok) return fail("token refresh " + rr.error);
+            if(rr.refreshed) { ts.save(rr.tokens); std::printf("token_refreshed=1\n"); }
+            *t = rr.tokens;
+        }
+        o.accessToken = t->access;
+    }
     std::string id = a.get("account-id", o.dryRun ? "1234567890123456789" : "");
     o.haveAccount = parseAccountId(id, o.accountId);
     o.duidHex = a.get("duid");
+    if(!o.dryRun && !o.accessToken.empty() && (!o.haveAccount || o.duidHex.empty())) {
+        auto h = makeCurlHttp();
+        if(!o.haveAccount) {
+            auto ar = fetchAccountId(*h, o.accessToken);
+            if(!ar.ok) return fail("account " + ar.error);
+            for(int i = 0; i < 8; ++i) o.accountId[i] = std::uint8_t(ar.accountId >> (8 * i));
+            o.haveAccount = ar.accountId != 0;
+        }
+        if(o.duidHex.empty()) {
+            auto hr = listHosts(*h, o.accessToken);
+            if(!hr.ok) return fail("hosts " + hr.error);
+            for(auto& x : hr.hosts) if(x.remotePlay) { o.duidHex = x.duid; std::printf("console=%s\n", x.name.c_str()); break; }
+            if(o.duidHex.empty() && !hr.hosts.empty()) { o.duidHex = hr.hosts[0].duid; std::printf("console=%s\n", hr.hosts[0].name.c_str()); }
+            if(o.duidHex.empty()) return fail("no console on account");
+        }
+    }
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::path exe = fs::absolute(fs::path(argv0), ec);
@@ -89,6 +119,12 @@ int main(int argc, char** argv) {
         auto r = exchangeAuthCode(*h, a.get("redirect"), nowSec());
         if(!r.ok) return fail(r.error);
         std::printf("access_token_len=%zu refresh_token_len=%zu expires_in=%lld\n", r.tokens.access.size(), r.tokens.refresh.size(), (long long)(r.tokens.expiresAt - nowSec()));
+        if(!a.has("fixture") || a.has("token-file")) {
+            TokenStore ts(a.has("token-file") ? std::filesystem::path(a.get("token-file")) : TokenStore::defaultPath());
+            auto sr = ts.save(r.tokens);
+            if(!sr.ok) return fail("token save " + sr.error);
+            std::printf("tokens_saved=%s\n", ts.path().string().c_str());
+        }
         return 0;
     }
     if(a.cmd == "refresh") {

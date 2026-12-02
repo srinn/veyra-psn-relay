@@ -6,6 +6,7 @@
 #include "DiscoveryEmu.h"
 #include "RudpCtrlTransport.h"
 #include "Serve.h"
+#include "TokenStore.h"
 #include <chiaki/log.h>
 #include <chiaki/remote/rudp.h>
 #include <chrono>
@@ -367,6 +368,32 @@ int servePortBusyCase() {
     std::printf("busy=%s rc=%d\n", reported ? "reported" : "missed", rc);
     return reported ? 0 : 2;
 }
+
+int tokensCase(const std::string& c, bool expectLoad) {
+    fs::path dir = fs::temp_directory_path() / "vpr_tokens_test";
+    std::error_code ec; fs::remove_all(dir, ec); fs::create_directories(dir, ec);
+    TokenStore ts(dir / "tokens.dat");
+    PsnTokens t; t.access = "ACCESS-abcdef0123456789"; t.refresh = c == "tokens_empty_refresh" ? "" : "REFRESH-9876543210fedcba"; t.expiresAt = 1764680000;
+    if(c == "tokens_corrupt") {
+        { std::ofstream f(ts.path(), std::ios::binary); f << "not a dpapi blob at all"; }
+        std::string err; auto r = ts.load(&err);
+        bool loaded = r.has_value();
+        std::printf("corrupt=%s error=%s\n", loaded ? "loaded" : "rejected", err.c_str());
+        return expectLoad ? (loaded ? 0 : 2) : (loaded ? 2 : 0);
+    }
+    auto w = ts.save(t);
+    if(!w.ok) { std::printf("error=%s\n", w.error.c_str()); return 2; }
+    if(c == "tokens_encrypted") {
+        std::ifstream f(ts.path(), std::ios::binary); std::string raw((std::istreambuf_iterator<char>(f)), {});
+        bool leaked = raw.find("ACCESS-abcdef") != std::string::npos || raw.find("REFRESH-9876") != std::string::npos;
+        std::printf("plaintext=%s bytes=%zu\n", leaked ? "present" : "absent", raw.size());
+        return leaked ? 2 : 0;
+    }
+    std::string err; auto r = ts.load(&err);
+    bool ok = r && r->access == t.access && r->refresh == t.refresh && r->expiresAt == t.expiresAt;
+    std::printf("tokens=%s%s%s\n", ok ? "ok" : "bad", r ? "" : " error=", r ? "" : err.c_str());
+    return ok ? 0 : 2;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -408,6 +435,10 @@ int main(int argc, char** argv) {
     }
     if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
     if(c == "serve_port_busy") return servePortBusyCase();
+    if(c.rfind("tokens_", 0) == 0) {
+        bool expectLoad = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-load") expectLoad = true;
+        return tokensCase(c, expectLoad);
+    }
     if(c.rfind("rudp_transport", 0) == 0) {
         bool expectSend = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-send") expectSend = true;
         return rudpTransportCase(c, expectSend);
