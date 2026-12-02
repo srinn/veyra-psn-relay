@@ -102,7 +102,12 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     Log log(o.logDir);
     log.cb = o.onLine;
     // chiaki 내부 로그도 같은 로그로(창 앱에는 표준출력이 없다). 끝날 때 떼어 낸다
-    setChiakiLogSink([&log](const std::string& l) { log.line("chiaki %s", l.c_str()); });
+    std::atomic<bool> pushRejected{false};
+    setChiakiLogSink([&log, &pushRejected, &stop](const std::string& l) {
+        // 거부되면 45초를 기다릴 필요가 없다 — 링크 대기를 바로 끊는다
+        if(l.find("push notification WebSocket") != std::string::npos && l.find("HTTP code 403") != std::string::npos) { pushRejected = true; stop = true; }
+        log.line("chiaki %s", l.c_str());
+    });
     struct SinkGuard { ~SinkGuard() { setChiakiLogSink({}); } } sinkGuard;
     auto t0 = std::chrono::steady_clock::now();
     auto fail = [&](const std::string& why) { log.line("error=%s", why.c_str()); return 2; };
@@ -129,6 +134,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         lo.onStep = [&log](const char* st) { log.line("link=step %s", st); };
         lo.cancel = &stop;
         auto lr = link->open(lo);
+        if(!lr.ok && pushRejected) { log.line("link=failed stage=%s", lr.stage.c_str()); return fail("psn push rejected 403"); }
         if(!lr.ok && lr.error == "canceled") { log.line("serve=stopped"); return 0; }
         if(!lr.ok) { log.line("link=failed stage=%s", lr.stage.c_str()); return fail(lr.error); }
     }

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <deque>
+#include <fstream>
 #include <memory>
 #include <thread>
 #pragma comment(lib, "comctl32.lib")
@@ -184,7 +185,7 @@ void openLogin() {
                             if(r.step == LoginStep::Continue) return S_OK;
                             a->put_Cancel(TRUE);
                             PostMessageW(g.wnd, WM_LOGIN_DONE, r.step == LoginStep::Done ? 1 : 0,
-                                         reinterpret_cast<LPARAM>(new std::string(r.error)));
+                                         reinterpret_cast<LPARAM>(new std::string(r.step == LoginStep::Done ? r.grantedScope : r.error)));
                             return S_OK;
                         }).Get(), &tok);
                     g.webview->Navigate(W(loginUrl()).c_str());
@@ -245,7 +246,14 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_LOGIN_DONE: {
         std::unique_ptr<std::string> err(reinterpret_cast<std::string*>(lp));
         closeLogin(); refreshAccount();
-        if(wp) { addLog("PSN 로그인 완료"); loadConsolesAsync(); }
+        if(wp) {
+            std::string line = "PSN 로그인 완료 scope=" + (err->empty() ? std::string("(응답에 없음)") : *err);
+            addLog(line);
+            // 진단용으로 vpr.log 에도 남긴다(토큰 값은 쓰지 않는다)
+            std::error_code ec; std::filesystem::create_directories(appDir() / "logs", ec);
+            std::ofstream f(appDir() / "logs" / "vpr.log", std::ios::app); f << "login " << line << "\n";
+            loadConsolesAsync();
+        }
         else MessageBoxW(h, W("로그인하지 못했습니다.\n" + *err).c_str(), L"Veyra PSN 중계", MB_ICONWARNING);
         return 0;
     }

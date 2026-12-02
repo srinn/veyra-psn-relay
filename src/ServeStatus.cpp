@@ -20,6 +20,7 @@ std::string linkHint(const std::string& stage) {
 }
 std::string errorHint(const std::string& msg) {
     if(starts(msg, "no access token") || starts(msg, "token")) return "PSN 로그인이 필요합니다. [PSN 로그인]을 눌러 주세요.";
+    if(starts(msg, "psn push rejected")) return "PSN 알림 서버가 접속을 거부했습니다(403). [PSN 다시 로그인]을 한 뒤 다시 켜 보세요.";
     if(starts(msg, "port busy")) return "다른 프로그램이 중계 포트를 쓰고 있습니다(" + msg.substr(10) + "). chiaki 계열 프로그램이나 다른 중계를 끄세요.";
     if(starts(msg, "regist timeout")) return "PS5가 등록에 답하지 않았습니다. PS5의 '리모트 플레이 사용'이 켜져 있는지 확인하세요.";
     if(starts(msg, "regist")) return "PS5 등록에 실패했습니다(" + msg + ").";
@@ -73,7 +74,7 @@ bool ServeStatus::feed(const std::string& raw) {
     if(starts(line, "error=")) {
         std::string msg = line.substr(6);
         // link=failed 가 먼저 왔으면 그 안내를 지킨다
-        if(v_.state == RelayState::Error && v_.headline == "연결 실패") return false;
+        if(v_.state == RelayState::Error && v_.headline == "연결 실패" && !starts(msg, "psn push")) return false;
         return set(RelayState::Error, "오류", errorHint(msg));
     }
     if(starts(line, "serve=stopped")) {

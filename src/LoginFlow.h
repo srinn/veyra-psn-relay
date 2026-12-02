@@ -8,7 +8,7 @@
 
 namespace vpr {
 enum class LoginStep { Continue, Done, Failed };
-struct LoginResult { LoginStep step = LoginStep::Continue; std::string error; };
+struct LoginResult { LoginStep step = LoginStep::Continue; std::string error; std::string grantedScope; };
 
 class LoginFlow {
 public:

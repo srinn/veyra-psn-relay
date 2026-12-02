@@ -24,6 +24,7 @@ AuthResult parseTokenResponse(const HttpResponse& r, std::int64_t now) {
     out.tokens.access = *access;
     out.tokens.refresh = refresh ? *refresh : std::string();
     out.tokens.expiresAt = now + *expires;
+    if(auto sc = jsonString(doc.root(), "scope")) out.grantedScope = *sc;
     return out;
 }
 Headers formHeaders() { return {{"Authorization", basicAuth()}, {"Content-Type", "application/x-www-form-urlencoded"}}; }

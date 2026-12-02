@@ -10,6 +10,7 @@ LoginResult LoginFlow::onNavigate(const std::string& url, std::int64_t now) {
     if(!ar.ok) { r.step = LoginStep::Failed; r.error = "토큰을 받지 못했습니다: " + ar.error; return r; }
     auto sr = store_.save(ar.tokens);
     if(!sr.ok) { r.step = LoginStep::Failed; r.error = "토큰을 저장하지 못했습니다: " + sr.error; return r; }
+    r.grantedScope = ar.grantedScope;
     r.step = LoginStep::Done;
     return r;
 }

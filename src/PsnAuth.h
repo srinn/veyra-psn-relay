@@ -18,6 +18,7 @@ struct AuthResult {
     std::string error;
     PsnTokens tokens;
     bool refreshed = false;
+    std::string grantedScope; // 토큰 응답의 scope(실제로 받은 권한)
 };
 
 // 소니 로그인 페이지 주소(브라우저로 연다)
