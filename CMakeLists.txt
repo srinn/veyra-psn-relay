@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -90,3 +90,9 @@ vpr_fail(profile.write.bad_host profile --dir ${CMAKE_BINARY_DIR}/profile_test -
 vpr_test(link.open.prepared "link=prepared" link --dry-run --fixture ${FX}/session_ok --duid TESTDUID)
 vpr_fail(link.open.notoken link --dry-run --no-token --duid TESTDUID)
 vpr_fail(link.open.timeout link --dry-run --fixture ${FX}/session_no_answer --duid TESTDUID --timeout-ms 2000)
+add_test(NAME bridge.data.phases COMMAND vpr_tests data_bridge_phases)
+set_tests_properties(bridge.data.phases PROPERTIES PASS_REGULAR_EXPRESSION "data=ok" TIMEOUT 15)
+add_test(NAME bridge.data.mtu COMMAND vpr_tests data_bridge_mtu)
+set_tests_properties(bridge.data.mtu PROPERTIES PASS_REGULAR_EXPRESSION "data=ok" TIMEOUT 15)
+add_test(NAME bridge.data.foreign COMMAND vpr_tests data_bridge_foreign_source)
+set_tests_properties(bridge.data.foreign PROPERTIES PASS_REGULAR_EXPRESSION "foreign=dropped" TIMEOUT 15)
