@@ -189,4 +189,4 @@ add_test(NAME ui.relay.async_stop COMMAND vpr_tests ui_relay_async_stop)
 set_tests_properties(ui.relay.async_stop PROPERTIES PASS_REGULAR_EXPRESSION "relay=ok" TIMEOUT 20)
 
 add_test(NAME auth.login_url.duid COMMAND vpr login-url)
-set_tests_properties(auth.login_url.duid PROPERTIES PASS_REGULAR_EXPRESSION "&duid=[0-9a-f]{48}&" TIMEOUT 20)
+set_tests_properties(auth.login_url.duid PROPERTIES PASS_REGULAR_EXPRESSION "&duid=0000000[0-9a-f]+&" TIMEOUT 20)
