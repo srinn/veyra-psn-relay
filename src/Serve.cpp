@@ -123,7 +123,9 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         link = std::make_unique<HolepunchLink>();
         LinkOptions lo; lo.accessToken = o.accessToken; lo.duidHex = o.duidHex; lo.timeoutMs = o.linkTimeoutMs;
         lo.onStep = [&log](const char* st) { log.line("link=step %s", st); };
+        lo.cancel = &stop;
         auto lr = link->open(lo);
+        if(!lr.ok && lr.error == "canceled") { log.line("serve=stopped"); return 0; }
         if(!lr.ok) { log.line("link=failed stage=%s", lr.stage.c_str()); return fail(lr.error); }
     }
     log.line("link=open");

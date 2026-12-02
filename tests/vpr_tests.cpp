@@ -470,6 +470,17 @@ int uiRelayCase(const std::string& c, bool expectReady) {
         if(expectReady) return ready ? 0 : 2;
         return v.state == RelayState::Error ? 0 : 2;
     }
+    if(c == "ui_relay_async_stop") {
+        rc.start(uiDryOptions(29595));
+        bool reached = waitFor([&] { return rc.view().state == RelayState::Ready; }, 3000);
+        auto t0 = std::chrono::steady_clock::now();
+        rc.requestStop();
+        auto callMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        bool ended = waitFor([&] { return !rc.running(); }, 3000);
+        bool ok = reached && callMs < 50 && ended && rc.view().state == RelayState::Off;
+        std::printf("relay=%s call_ms=%lld ended=%d\n", ok ? "ok" : "bad", (long long)callMs, ended);
+        return ok ? 0 : 2;
+    }
     bool ok = rc.start(uiDryOptions(29395));
     if(c == "ui_relay_double" && rc.start(uiDryOptions(29395))) ok = false; // 두 번째는 거부
     bool reached = waitFor([&] { return rc.view().state == RelayState::Ready; }, 3000);

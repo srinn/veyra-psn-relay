@@ -1,4 +1,5 @@
 #include "RelayController.h"
+#include <chrono>
 
 namespace vpr {
 bool RelayController::start(ServeOptions o) {
@@ -25,5 +26,16 @@ void RelayController::stop() {
     stop_ = true;
     if(th_.joinable()) th_.join();
     running_ = false;
+}
+}
+
+namespace vpr {
+bool RelayController::stopFor(int ms) {
+    stop_ = true;
+    auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while(running_.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if(running_.load()) { if(th_.joinable()) th_.detach(); cb_ = nullptr; return false; }
+    if(th_.joinable()) th_.join();
+    return true;
 }
 }

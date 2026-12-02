@@ -17,8 +17,12 @@ public:
     RelayController(const RelayController&) = delete; RelayController& operator=(const RelayController&) = delete;
     // 이미 돌고 있으면 false(두 번 눌러도 하나만 돈다)
     bool start(ServeOptions o);
-    // 멈추고 스레드가 끝날 때까지 기다린다
+    // 멈추고 스레드가 끝날 때까지 기다린다(시험·CLI 용 — 창에서는 쓰지 않는다)
     void stop();
+    // 끄라고만 알리고 곧바로 돌아온다. 끝나면 콜백이 빈 줄로 한 번 불린다(창 버튼용)
+    void requestStop() { stop_ = true; }
+    // 최대 ms 만 기다리고, 그래도 안 끝나면 스레드를 떼어 둔다(앱 종료용). 끝났으면 true
+    bool stopFor(int ms);
     bool running() const { return running_.load(); }
     StatusView view() const { std::lock_guard<std::mutex> l(mu_); return status_.view(); }
 private:

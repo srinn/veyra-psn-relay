@@ -91,7 +91,15 @@ LinkResult HolepunchLink::open(const LinkOptions& o) {
         sh->e = e; sh->done = true; sh->cv.notify_all();
     }).detach();
     std::unique_lock<std::mutex> lk(sh->mu);
-    if(!sh->cv.wait_until(lk, deadline, [&] { return sh->done; })) {
+    bool canceled = false;
+    while(!sh->done) {
+        auto slice = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(100));
+        sh->cv.wait_until(lk, slice, [&] { return sh->done; });
+        if(sh->done) break;
+        if(o.cancel && o.cancel->load()) { canceled = true; break; }
+        if(std::chrono::steady_clock::now() >= deadline) break;
+    }
+    if(!sh->done) {
         int st = sh->step;
         lk.unlock();
         chiaki_holepunch_main_thread_cancel(session_, true);
@@ -102,7 +110,7 @@ LinkResult HolepunchLink::open(const LinkOptions& o) {
         } else {
             sh->abandoned = true;
         }
-        r.error = "timeout"; r.stage = names[st]; return r;
+        r.error = canceled ? "canceled" : "timeout"; r.stage = names[st]; return r;
     }
     sh->abandoned = true;
     if(sh->e != CHIAKI_ERR_SUCCESS) { r.error = chiaki_error_string(sh->e); r.stage = names[sh->step]; return r; }

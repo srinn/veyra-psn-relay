@@ -89,7 +89,9 @@ void refreshStatus() {
     SetWindowTextW(g.head, W(v.headline).c_str());
     SetWindowTextW(g.detail, W(v.detail).c_str());
     bool on = g.relay && g.relay->running();
-    SetWindowTextW(g.toggle, on ? L"중계 끄기" : L"중계 켜기");
+    if(!on) EnableWindow(g.toggle, TRUE);
+    if(on && !IsWindowEnabled(g.toggle)) { /* 끄는 중 — 글자를 그대로 둔다 */ }
+    else SetWindowTextW(g.toggle, on ? L"중계 끄기" : L"중계 켜기");
     EnableWindow(g.console, !on);
     if(g.trayAdded) {
         std::wstring tip = L"Veyra PSN 중계 — " + W(v.headline);
@@ -136,7 +138,7 @@ void startRelay() {
     refreshStatus();
 }
 void toggleRelay() {
-    if(g.relay && g.relay->running()) { SetWindowTextW(g.toggle, L"끄는 중…"); g.relay->stop(); refreshStatus(); }
+    if(g.relay && g.relay->running()) { g.relay->requestStop(); SetWindowTextW(g.toggle, L"끄는 중…"); EnableWindow(g.toggle, FALSE); }
     else startRelay();
 }
 
@@ -266,7 +268,7 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         DestroyWindow(h); return 0;
     case WM_DESTROY:
         closeLogin();
-        if(g.relay) g.relay->stop();
+        if(g.relay && !g.relay->stopFor(4000)) g.relay.release(); // 안 끝난 스레드가 쓰고 있으니 해제하지 않는다
         if(g.trayAdded) { Shell_NotifyIconW(NIM_DELETE, &g.tray); g.trayAdded = false; }
         PostQuitMessage(0); return 0;
     }
