@@ -30,6 +30,7 @@ namespace vpr {
 namespace {
 class Log {
 public:
+    std::function<void(const std::string&)> cb;
     explicit Log(const std::filesystem::path& dir) {
         std::error_code ec; std::filesystem::create_directories(dir, ec);
         f_.open(dir / "vpr.log", std::ios::app);
@@ -47,6 +48,7 @@ public:
         std::lock_guard<std::mutex> l(mu_);
         std::printf("%s\n", msg); std::fflush(stdout);
         if(f_) { f_ << ts << ' ' << msg << '\n'; f_.flush(); }
+        if(cb) cb(msg);
     }
 private:
     std::ofstream f_; std::mutex mu_;
@@ -96,6 +98,7 @@ int runServe(const ServeOptions& o, std::atomic<bool>& stop) {
     WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
 #endif
     Log log(o.logDir);
+    log.cb = o.onLine;
     auto t0 = std::chrono::steady_clock::now();
     auto fail = [&](const std::string& why) { log.line("error=%s", why.c_str()); return 2; };
     log.line("serve=start dry_run=%d token_len=%zu", o.dryRun ? 1 : 0, o.accessToken.size());

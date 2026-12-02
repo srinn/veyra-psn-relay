@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace vpr {
@@ -19,6 +20,7 @@ struct ServeOptions {
     std::uint16_t ctrlPort = 9295, streamPort = 9296, senkushaPort = 9297, discoveryPort = 9302;
     int runMs = 0;                        // 0 이면 stop 이 설 때까지
     int linkTimeoutMs = 20000, registTimeoutMs = 15000;
+    std::function<void(const std::string&)> onLine; // 로그 줄마다(창 앱이 상태 표시에 쓴다)
 };
 // 성공하면 0. 실패하면 error= 를 찍고 0 이 아닌 값
 int runServe(const ServeOptions& o, std::atomic<bool>& stop);

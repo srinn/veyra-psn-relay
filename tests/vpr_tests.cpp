@@ -7,6 +7,12 @@
 #include "RudpCtrlTransport.h"
 #include "Serve.h"
 #include "TokenStore.h"
+#include <functional>
+#include "ServeStatus.h"
+#include "RelayController.h"
+#include "LoginFlow.h"
+#include "AppSettings.h"
+#include "Http.h"
 #include <chiaki/log.h>
 #include <chiaki/remote/rudp.h>
 #include <chrono>
@@ -394,6 +400,132 @@ int tokensCase(const std::string& c, bool expectLoad) {
     std::printf("tokens=%s%s%s\n", ok ? "ok" : "bad", r ? "" : " error=", r ? "" : err.c_str());
     return ok ? 0 : 2;
 }
+
+// ---- 창 앱 부품 시험 ----
+int uiStatusCase(const std::string& c, bool expectRunning) {
+    ServeStatus st;
+    if(c == "ui_status_flow") {
+        const char* lines[] = {"serve=start dry_run=0 token_len=10", "link=open", "regist=ok key_type=2", "profile=x.dat", "serve=ready ctrl=9295",
+                               "data=open", "stream=running", "serve=stopped"};
+        RelayState want[] = {RelayState::Connecting, RelayState::Registering, RelayState::Registering, RelayState::Registering, RelayState::Ready,
+                             RelayState::Ready, RelayState::Streaming, RelayState::Off};
+        bool ok = st.view().state == RelayState::Off;
+        for(int i = 0; i < 8; ++i) { st.feed(lines[i]); if(st.view().state != want[i]) { ok = false; std::printf("at=%d got=%s\n", i, relayStateName(st.view().state)); } }
+        std::printf("status=%s\n", ok ? "ok" : "bad");
+        return ok ? 0 : 2;
+    }
+    if(c == "ui_status_error") {
+        st.feed("serve=start"); st.feed("link=failed stage=punch"); st.feed("error=timeout"); st.feed("serve=stopped");
+        bool err = st.view().state == RelayState::Error && st.view().detail.find("홀펀칭") != std::string::npos;
+        StatusView first = st.view();
+        ServeStatus s2; s2.feed("serve=start"); s2.feed("error=no access token"); s2.feed("serve=stopped");
+        bool tokenHint = s2.view().state == RelayState::Error && s2.view().detail.find("PSN 로그인") != std::string::npos;
+        bool running = st.view().state == RelayState::Streaming || s2.view().state == RelayState::Streaming;
+        std::printf("status=%s state=%s\n", err && tokenHint ? "error" : "bad", relayStateName(first.state));
+        if(expectRunning) return running ? 0 : 2;
+        return err && tokenHint ? 0 : 2;
+    }
+    // ui_status_noise
+    st.feed("serve=start"); st.feed("link=open"); st.feed("serve=ready ctrl=9295");
+    bool ok = true;
+    const char* noise[] = {"", "   ", "stats up=10 down=12 dropped=0", "profile=y.dat", "garbage line", "console=PS5-123", "\r\n"};
+    for(auto n : noise) if(st.feed(n) || st.view().state != RelayState::Ready) ok = false;
+    std::printf("status=%s\n", ok ? "ok" : "bad");
+    return ok ? 0 : 2;
+}
+bool waitFor(const std::function<bool()>& f, int ms) {
+    auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while(std::chrono::steady_clock::now() < until) { if(f()) return true; pause(20); }
+    return f();
+}
+ServeOptions uiDryOptions(int base) {
+    ServeOptions o; o.dryRun = true; o.accessToken = "fixture-access";
+    o.haveAccount = parseAccountId("1234567890123456789", o.accountId);
+    o.logDir = fs::temp_directory_path() / "vpr_ui_relay";
+    o.ctrlPort = std::uint16_t(base); o.streamPort = std::uint16_t(base + 1); o.senkushaPort = std::uint16_t(base + 2); o.discoveryPort = std::uint16_t(base + 7);
+    return o;
+}
+int uiRelayCase(const std::string& c, bool expectReady) {
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+    std::atomic<int> lines{0};
+    RelayController rc([&](const std::string&, const StatusView&) { ++lines; });
+    if(c == "ui_relay_notoken") {
+        auto o = uiDryOptions(29495); o.accessToken.clear();
+        rc.start(o);
+        waitFor([&] { return !rc.running(); }, 3000);
+        auto v = rc.view();
+        bool ready = v.state == RelayState::Ready;
+        std::printf("relay=%s state=%s\n", v.state == RelayState::Error ? "error" : "bad", relayStateName(v.state));
+        if(expectReady) return ready ? 0 : 2;
+        return v.state == RelayState::Error ? 0 : 2;
+    }
+    bool ok = rc.start(uiDryOptions(29395));
+    if(c == "ui_relay_double" && rc.start(uiDryOptions(29395))) ok = false; // 두 번째는 거부
+    bool reached = waitFor([&] { return rc.view().state == RelayState::Ready; }, 3000);
+    rc.stop();
+    bool off = rc.view().state == RelayState::Off && !rc.running();
+    // 멈춘 뒤 다시 켤 수 있어야 한다
+    bool again = rc.start(uiDryOptions(29395)) && waitFor([&] { return rc.view().state == RelayState::Ready; }, 3000);
+    rc.stop();
+    ok = ok && reached && off && again && lines.load() > 0;
+    std::printf("relay=%s reached=%d off=%d again=%d lines=%d\n", ok ? "ok" : "bad", reached, off, again, lines.load());
+    return ok ? 0 : 2;
+}
+int uiLoginCase(const std::string& c, bool expectLogin) {
+    fs::path dir = fs::temp_directory_path() / "vpr_ui_login";
+    std::error_code ec; fs::remove_all(dir, ec);
+    auto http = makeFixtureHttp(std::string(VPR_FIXTURE_DIR) + "/token_ok");
+    TokenStore ts(dir / "tokens.dat");
+    LoginFlow lf(*http, ts);
+    if(c == "ui_login_ok") {
+        auto r = lf.onNavigate("https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.TEST", 1764680000);
+        auto t = ts.load();
+        bool ok = r.step == LoginStep::Done && t && !t->access.empty();
+        std::printf("login=%s\n", ok ? "ok" : "bad");
+        return ok ? 0 : 2;
+    }
+    if(c == "ui_login_nocode") {
+        auto r = lf.onNavigate("https://remoteplay.dl.playstation.net/remoteplay/redirect?error=access_denied", 1764680000);
+        bool loggedIn = r.step == LoginStep::Done || ts.load().has_value();
+        std::printf("login=%s error=%d\n", r.step == LoginStep::Failed ? "failed" : "bad", r.error.empty() ? 0 : 1);
+        if(expectLogin) return loggedIn ? 0 : 2;
+        return r.step == LoginStep::Failed ? 0 : 2;
+    }
+    // ui_login_passthrough: 로그인 화면·다른 주소는 손대지 않는다
+    bool ok = lf.onNavigate(loginUrl(), 1).step == LoginStep::Continue
+           && lf.onNavigate("https://my.account.sony.com/central/signin/?x=1", 1).step == LoginStep::Continue
+           && lf.onNavigate("https://remoteplay.dl.playstation.net/other?code=zzz", 1).step == LoginStep::Continue
+           && !ts.load().has_value();
+    std::printf("login=%s\n", ok ? "ok" : "bad");
+    return ok ? 0 : 2;
+}
+int uiSettingsCase(const std::string& c, bool expectCustom) {
+    fs::path dir = fs::temp_directory_path() / "vpr_ui_settings";
+    std::error_code ec; fs::remove_all(dir, ec); fs::create_directories(dir, ec);
+    auto file = dir / "settings.json";
+    if(c == "ui_settings_roundtrip") {
+        AppSettings s; s.duid = "AbCdEf0123456789"; s.runAtLogin = true; s.autoStart = true;
+        bool saved = s.save(file);
+        auto r = AppSettings::load(file);
+        AppSettings bad; bad.duid = "not hex!";
+        bool rejected = !bad.save(dir / "bad.json");
+        bool ok = saved && r == s && rejected;
+        std::printf("settings=%s\n", ok ? "ok" : "bad");
+        return ok ? 0 : 2;
+    }
+    if(c == "ui_settings_corrupt") {
+        { std::ofstream f(file, std::ios::binary); f << "{\"duid\": \"zz-not-hex\", \"runAtLogin\": \"yes\", broken"; }
+        auto r = AppSettings::load(file);
+        bool isDefault = r == AppSettings{};
+        std::printf("settings=%s\n", isDefault ? "default" : "custom");
+        if(expectCustom) return isDefault ? 2 : 0;
+        return isDefault ? 0 : 2;
+    }
+    auto r = AppSettings::load(dir / "nope.json");
+    bool ok = r == AppSettings{};
+    std::printf("settings=%s\n", ok ? "ok" : "bad");
+    return ok ? 0 : 2;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -435,6 +567,13 @@ int main(int argc, char** argv) {
     }
     if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
     if(c == "serve_port_busy") return servePortBusyCase();
+    if(c.rfind("ui_", 0) == 0) {
+        auto flag = [&](const char* f) { for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == f) return true; return false; };
+        if(c.rfind("ui_status_", 0) == 0) return uiStatusCase(c, flag("--expect-running"));
+        if(c.rfind("ui_relay_", 0) == 0) return uiRelayCase(c, flag("--expect-ready"));
+        if(c.rfind("ui_login_", 0) == 0) return uiLoginCase(c, flag("--expect-login"));
+        if(c.rfind("ui_settings_", 0) == 0) return uiSettingsCase(c, flag("--expect-custom"));
+    }
     if(c.rfind("tokens_", 0) == 0) {
         bool expectLoad = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-load") expectLoad = true;
         return tokensCase(c, expectLoad);
