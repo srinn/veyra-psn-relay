@@ -93,7 +93,8 @@ struct DryRegistBackend : RegistBackend {
 };
 }
 
-int runServe(const ServeOptions& o, std::atomic<bool>& stop) {
+int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
+    ServeOptions o = in;
 #ifdef _WIN32
     WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
 #endif
@@ -101,6 +102,12 @@ int runServe(const ServeOptions& o, std::atomic<bool>& stop) {
     log.cb = o.onLine;
     auto t0 = std::chrono::steady_clock::now();
     auto fail = [&](const std::string& why) { log.line("error=%s", why.c_str()); return 2; };
+    if(o.prepare) {
+        log.line("serve=start dry_run=%d token_len=%zu", o.dryRun ? 1 : 0, o.accessToken.size());
+        auto e = o.prepare(o);
+        if(!e.empty()) return fail(e);
+        log.line("prepared token_len=%zu account=%d duid_len=%zu", o.accessToken.size(), o.haveAccount ? 1 : 0, o.duidHex.size());
+    } else
     log.line("serve=start dry_run=%d token_len=%zu", o.dryRun ? 1 : 0, o.accessToken.size());
     if(o.accessToken.empty()) return fail("no access token");
     if(!o.haveAccount) return fail("no account id");

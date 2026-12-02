@@ -526,6 +526,40 @@ int uiSettingsCase(const std::string& c, bool expectCustom) {
     std::printf("settings=%s\n", ok ? "ok" : "bad");
     return ok ? 0 : 2;
 }
+
+// 같은 폴더의 VeyraRelay.exe 를 띄워 표준출력을 읽는다
+struct Proc { HANDLE proc = nullptr, out = nullptr; };
+Proc launch(const std::wstring& cmd) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd, wr; CreatePipe(&rd, &wr, &sa, 0); SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{sizeof si}; si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    std::wstring c = cmd;
+    Proc p;
+    if(CreateProcessW(nullptr, c.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) { CloseHandle(pi.hThread); p.proc = pi.hProcess; }
+    CloseHandle(wr); p.out = rd;
+    return p;
+}
+std::string readAll(HANDLE h) { std::string s; char b[512]; DWORD n; while(ReadFile(h, b, sizeof b, &n, nullptr) && n) s.append(b, n); return s; }
+std::string readLine(HANDLE h) { std::string s; char ch; DWORD n; while(ReadFile(h, &ch, 1, &n, nullptr) && n) { if(ch == '\n') break; s += ch; } return s; }
+int uiAppSingleInstanceCase() {
+    wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring exe = (fs::path(self).parent_path() / L"VeyraRelay.exe").wstring();
+    Proc first = launch(L"\"" + exe + L"\" --selftest --hold-ms 4000");
+    if(!first.proc) { std::puts("error=launch first"); return 2; }
+    std::string l1 = readLine(first.out);           // 첫 인스턴스가 창을 만들고 붙잡은 뒤
+    Proc second = launch(L"\"" + exe + L"\" --selftest");
+    if(!second.proc) { std::puts("error=launch second"); return 2; }
+    bool quick = WaitForSingleObject(second.proc, 3000) == WAIT_OBJECT_0;
+    std::string l2 = readAll(second.out);
+    DWORD rc2 = 99; GetExitCodeProcess(second.proc, &rc2);
+    WaitForSingleObject(first.proc, 10000);
+    DWORD rc1 = 99; GetExitCodeProcess(first.proc, &rc1);
+    bool ok = l1.find("selftest=ok") != std::string::npos && quick && rc2 == 3 && l2.find("selftest=second-instance") != std::string::npos && rc1 == 0;
+    std::printf("single=%s first=[%s] second_rc=%lu first_rc=%lu\n", ok ? "ok" : "bad", l1.c_str(), rc2, rc1);
+    CloseHandle(first.proc); CloseHandle(first.out); CloseHandle(second.proc); CloseHandle(second.out);
+    return ok ? 0 : 2;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -567,6 +601,7 @@ int main(int argc, char** argv) {
     }
     if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
     if(c == "serve_port_busy") return servePortBusyCase();
+    if(c == "ui_app_single_instance") return uiAppSingleInstanceCase();
     if(c.rfind("ui_", 0) == 0) {
         auto flag = [&](const char* f) { for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == f) return true; return false; };
         if(c.rfind("ui_status_", 0) == 0) return uiStatusCase(c, flag("--expect-running"));
