@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp src/RudpCtrlTransport.cpp src/Serve.cpp src/TokenStore.cpp src/ServeStatus.cpp src/RelayController.cpp src/LoginFlow.cpp src/AppSettings.cpp src/LivePrep.cpp src/ChiakiLogSink.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp src/RudpCtrlTransport.cpp src/Serve.cpp src/TokenStore.cpp src/ServeStatus.cpp src/RelayController.cpp src/LoginFlow.cpp src/AppSettings.cpp src/LivePrep.cpp src/ChiakiLogSink.cpp src/PushProbe.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)

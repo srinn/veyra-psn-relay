@@ -1,5 +1,6 @@
 #include "Serve.h"
 #include "ChiakiLogSink.h"
+#include "PushProbe.h"
 #include "CtrlBridge.h"
 #include "DataBridge.h"
 #include "DiscoveryEmu.h"
@@ -34,7 +35,10 @@ public:
     std::function<void(const std::string&)> cb;
     explicit Log(const std::filesystem::path& dir) {
         std::error_code ec; std::filesystem::create_directories(dir, ec);
-        f_.open(dir / "vpr.log", std::ios::app);
+        auto path = dir / "vpr.log";
+        bool fresh = !std::filesystem::exists(path, ec) || std::filesystem::file_size(path, ec) == 0;
+        f_.open(path, std::ios::app | std::ios::binary);
+        if(fresh && f_) f_ << "\xEF\xBB\xBF";
     }
     void line(const char* fmt, ...) {
         char msg[1024];
@@ -48,7 +52,7 @@ public:
         char ts[16]; std::strftime(ts, sizeof ts, "%H:%M:%S", &tm);
         std::lock_guard<std::mutex> l(mu_);
         std::printf("%s\n", msg); std::fflush(stdout);
-        if(f_) { f_ << ts << ' ' << msg << '\n'; f_.flush(); }
+        if(f_) { f_ << ts << ' ' << msg << "\r\n"; f_.flush(); }
         if(cb) cb(msg);
     }
 private:
@@ -134,7 +138,12 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         lo.onStep = [&log](const char* st) { log.line("link=step %s", st); };
         lo.cancel = &stop;
         auto lr = link->open(lo);
-        if(!lr.ok && pushRejected) { log.line("link=failed stage=%s", lr.stage.c_str()); return fail("psn push rejected 403"); }
+        if(!lr.ok && pushRejected) {
+            log.line("link=failed stage=%s", lr.stage.c_str());
+            log.line("probe 시작 — PSN 알림 서버 거부 사유를 확인한다");
+            probePushWebSocket(o.accessToken, [&log](const std::string& l) { log.line("%s", l.c_str()); });
+            return fail("psn push rejected 403");
+        }
         if(!lr.ok && lr.error == "canceled") { log.line("serve=stopped"); return 0; }
         if(!lr.ok) { log.line("link=failed stage=%s", lr.stage.c_str()); return fail(lr.error); }
     }

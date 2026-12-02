@@ -22,7 +22,7 @@ std::string redact(std::string s) {
     for(const char* k : {"token", "authorization", "bearer", "password", "cookie"})
         if(low.find(k) != std::string::npos) return "[민감한 값이 들어 있을 수 있어 가렸습니다]";
     if(s.size() > 600) s = s.substr(0, 600) + "…";
-    for(auto& c : s) if(c == '\n' || c == '\r') c = ' ';
+    for(auto& c : s) { unsigned char u = static_cast<unsigned char>(c); if(c == '\n' || c == '\r') c = ' '; else if(u < 0x20 || u >= 0x80) c = '?'; } // chiaki 로그는 ASCII — 깨진 바이트가 UTF-8 판정을 망치지 않게
     return s;
 }
 void cb(ChiakiLogLevel level, const char* msg, void*) {
