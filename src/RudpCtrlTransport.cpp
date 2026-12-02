@@ -1,6 +1,7 @@
 #include "RudpCtrlTransport.h"
 #include <chiaki/http.h>
 #include <chiaki/log.h>
+#include "ChiakiLogSink.h"
 #include <chiaki/remote/rudp.h>
 #include <chiaki/stoppipe.h>
 #include <chrono>
@@ -9,11 +10,7 @@
 
 namespace vpr {
 namespace {
-ChiakiLog* rudpLog() {
-    static ChiakiLog log;
-    static bool init = (chiaki_log_init(&log, CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING, chiaki_log_cb_print, nullptr), true);
-    (void)init; return &log;
-}
+ChiakiLog* rudpLog() { return vprChiakiLog(); }
 int dataOffset(std::uint8_t subtype) { return subtype == 0x12 ? 8 : subtype == 0x26 ? 6 : 2; }
 std::uint16_t be16(const std::uint8_t* p) { return std::uint16_t((p[0] << 8) | p[1]); }
 std::uint32_t be32(const std::uint8_t* p) { return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3]; }

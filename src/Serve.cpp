@@ -1,4 +1,5 @@
 #include "Serve.h"
+#include "ChiakiLogSink.h"
 #include "CtrlBridge.h"
 #include "DataBridge.h"
 #include "DiscoveryEmu.h"
@@ -100,6 +101,9 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
 #endif
     Log log(o.logDir);
     log.cb = o.onLine;
+    // chiaki 내부 로그도 같은 로그로(창 앱에는 표준출력이 없다). 끝날 때 떼어 낸다
+    setChiakiLogSink([&log](const std::string& l) { log.line("chiaki %s", l.c_str()); });
+    struct SinkGuard { ~SinkGuard() { setChiakiLogSink({}); } } sinkGuard;
     auto t0 = std::chrono::steady_clock::now();
     auto fail = [&](const std::string& why) { log.line("error=%s", why.c_str()); return 2; };
     if(o.prepare) {

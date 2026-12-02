@@ -1,6 +1,7 @@
 #include "HolepunchLink.h"
 #include "Json.h"
 #include <chiaki/log.h>
+#include "ChiakiLogSink.h"
 #include <chiaki/remote/holepunch.h>
 #include <chiaki/remote/rudp.h>
 #include <atomic>
@@ -15,11 +16,7 @@
 
 namespace vpr {
 namespace {
-ChiakiLog* sharedLog() {
-    static ChiakiLog log;
-    static bool init = (chiaki_log_init(&log, CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO, chiaki_log_cb_print, nullptr), true);
-    (void)init; return &log;
-}
+ChiakiLog* sharedLog() { return vprChiakiLog(); }
 int hexv(char c) { if(c >= '0' && c <= '9') return c - '0'; if(c >= 'a' && c <= 'f') return c - 'a' + 10; if(c >= 'A' && c <= 'F') return c - 'A' + 10; return -1; }
 }
 

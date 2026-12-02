@@ -1,5 +1,6 @@
 #include "PsnRegist.h"
 #include <chiaki/log.h>
+#include "ChiakiLogSink.h"
 #include <chiaki/regist.h>
 #include <chiaki/remote/holepunch.h>
 #include <chiaki/remote/rudp.h>
@@ -10,11 +11,7 @@
 
 namespace vpr {
 namespace {
-ChiakiLog* registLog() {
-    static ChiakiLog log;
-    static bool init = (chiaki_log_init(&log, CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO, chiaki_log_cb_print, nullptr), true);
-    (void)init; return &log;
-}
+ChiakiLog* registLog() { return vprChiakiLog(); }
 bool allZero(const std::uint8_t* p, std::size_t n) { for(std::size_t i = 0; i < n; ++i) if(p[i]) return false; return true; }
 
 class ChiakiRegistBackend : public RegistBackend {
