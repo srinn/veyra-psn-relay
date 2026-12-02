@@ -1,6 +1,13 @@
 // 단위 시험 실행기: vpr_tests <이름> [--dir 경로]
 #include "ProfileWriter.h"
 #include "DataBridge.h"
+#include "CtrlBridge.h"
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <utility>
+#include <vector>
 #include <atomic>
 #include <thread>
 #include <cstring>
@@ -74,6 +81,133 @@ int dataBridgeCase(const std::string& c, bool expectForward) {
     stop = true; th.join();
     return rc;
 }
+
+// ---- ctrl 중계 시험: 가짜 RUDP(가짜 PS5)와 가짜 Veyra(TCP)를 루프백에 띄운다 ----
+struct FakeRudp : CtrlTransport {
+    std::mutex mu; std::condition_variable cv;
+    std::vector<std::pair<CtrlKind, std::string>> sent;
+    std::deque<std::string> toVeyra;
+    bool send(CtrlKind k, const std::uint8_t* d, std::size_t n) override {
+        std::lock_guard<std::mutex> l(mu);
+        sent.emplace_back(k, n ? std::string(reinterpret_cast<const char*>(d), n) : std::string());
+        cv.notify_all(); return true;
+    }
+    int recv(std::uint8_t* b, std::size_t cap, int ms) override {
+        std::unique_lock<std::mutex> l(mu);
+        if(!cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return !toVeyra.empty(); })) return 0;
+        auto m = std::move(toVeyra.front()); toVeyra.pop_front();
+        std::size_t n = (std::min)(cap, m.size()); std::memcpy(b, m.data(), n); return int(n);
+    }
+    void reply(const std::string& m) { std::lock_guard<std::mutex> l(mu); toVeyra.push_back(m); cv.notify_all(); }
+    bool waitSent(std::size_t count, int ms = 2000) {
+        std::unique_lock<std::mutex> l(mu);
+        return cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return sent.size() >= count; });
+    }
+    std::size_t count() { std::lock_guard<std::mutex> l(mu); return sent.size(); }
+    bool at(std::size_t i, CtrlKind k, const std::string& d) { std::lock_guard<std::mutex> l(mu); return i < sent.size() && sent[i].first == k && sent[i].second == d; }
+};
+struct Tcp {
+    vpr_sock s = INVALID_SOCKET;
+    bool connectTo(std::uint16_t port) {
+        s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+        DWORD to = 2000; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
+        sockaddr_in a = loop(port);
+        return connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
+    }
+    ~Tcp() { if(s != INVALID_SOCKET) closesocket(s); }
+    void close() { closesocket(s); s = INVALID_SOCKET; }
+    void send(const std::string& d) { ::send(s, d.data(), int(d.size()), 0); }
+    std::string recvExact(std::size_t n) {
+        std::string out; char b[4096];
+        while(out.size() < n) { int k = recv(s, b, int((std::min)(sizeof b, n - out.size())), 0); if(k <= 0) break; out.append(b, std::size_t(k)); }
+        return out;
+    }
+    // 1: 상대가 끊었다, 0: 아직 열려 있다(시간 초과), 2: 데이터가 왔다
+    int closedState() {
+        char b[64]; int k = recv(s, b, sizeof b, 0);
+        if(k > 0) return 2;
+        if(k == 0) return 1;
+        return WSAGetLastError() == WSAETIMEDOUT ? 0 : 1;
+    }
+};
+std::string ctrlMsg(std::uint16_t type, const std::string& payload) {
+    std::string m(8, '\0');
+    std::uint32_t n = std::uint32_t(payload.size());
+    m[0] = char(n >> 24); m[1] = char(n >> 16); m[2] = char(n >> 8); m[3] = char(n);
+    m[4] = char(type >> 8); m[5] = char(type);
+    return m + payload;
+}
+void pause(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+int ctrlBridgeCase(const std::string& c, bool expectAccept) {
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+    FakeRudp f;
+    CtrlBridge br(f, "127.0.0.1", 19295);
+    if(!br.ok()) { std::puts("error=bind"); return 2; }
+    std::atomic<bool> stop{false};
+    std::thread th([&] { br.pump(stop); });
+    const std::string init = "GET /sie/ps5/rp/sess/init HTTP/1.1\r\nHost: 127.0.0.1:9295\r\nUser-Agent: remoteplay Windows\r\nRP-Registkey: 3031323334353637\r\nRp-Version: 1.0\r\n\r\n";
+    const std::string ctrlReq = "GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\nHost: 127.0.0.1:9295\r\nRP-Auth: QUJDRA==\r\nRP-Did: RElE\r\nRP-ControllerType: 3\r\nRP-ClientType: 11\r\nRP-OSType: Win10.0.0\r\nRP-ConPath: 1\r\nRP-StartBitrate: AAAA\r\nRP-StreamingType: AQAAAA==\r\nRp-Version: 1.0\r\n\r\n";
+    int rc = 2;
+    if(c == "ctrl_bridge_roundtrip") {
+        bool ok = true; const char* why = "";
+        { // 세션 요청: 그대로 보내고 응답을 그대로 돌려준다
+            Tcp a; ok = a.connectTo(19295); a.send(init);
+            if(!(f.waitSent(1) && f.at(0, CtrlKind::SessionHttp, init))) { ok = false; why = "init_up"; }
+            const std::string resp = "HTTP/1.1 200 OK\r\nRP-Nonce: AAECAwQFBgcICQoLDA0ODw==\r\nContent-Length: 0\r\n\r\n";
+            f.reply(resp);
+            if(ok && a.recvExact(resp.size()) != resp) { ok = false; why = "init_down"; }
+        }
+        Tcp b;
+        if(ok) {
+            b.connectTo(19295); b.send(ctrlReq);
+            if(!(f.waitSent(2) && f.at(1, CtrlKind::CtrlHttp, ctrlReq))) { ok = false; why = "ctrl_req"; }
+            const std::string resp = "HTTP/1.1 200 OK\r\nRP-Server-Type: AQAAAA==\r\nContent-Length: 0\r\n\r\n";
+            f.reply(resp);
+            if(ok && b.recvExact(resp.size()) != resp) { ok = false; why = "ctrl_resp"; }
+        }
+        if(ok) { // 한 번에 쓴 ctrl 메시지 두 개는 RUDP 메시지 두 개가 된다
+            auto m1 = ctrlMsg(0x01fe, "heartbeat"), m2 = ctrlMsg(0x0030, std::string(300, '\x11'));
+            b.send(m1 + m2);
+            if(!(f.waitSent(4) && f.at(2, CtrlKind::CtrlMsg, m1) && f.at(3, CtrlKind::CtrlMsg, m2))) { ok = false; why = "ctrl_msgs"; }
+            auto back = ctrlMsg(0x0031, "pong");
+            f.reply(back);
+            if(ok && b.recvExact(back.size()) != back) { ok = false; why = "ctrl_down"; }
+        }
+        if(ok) { // switch-to-stream 은 세션에 한 번만
+            br.notifyStreamStart(); br.notifyStreamStart();
+            if(!(f.count() == 5 && f.at(4, CtrlKind::SwitchToStream, ""))) { ok = false; why = "switch"; }
+        }
+        std::printf("ctrl=%s%s%s msgs=%zu\n", ok ? "ok" : "bad", ok ? "" : " at=", why, f.count());
+        rc = ok ? 0 : 2;
+    } else if(c == "ctrl_bridge_fragmented") {
+        bool ok = true; const char* why = "";
+        Tcp b; b.connectTo(19295);
+        b.send(ctrlReq.substr(0, 3)); pause(30);
+        b.send(ctrlReq.substr(3, 40)); pause(30);
+        if(f.count() != 0) { ok = false; why = "early_head"; }
+        b.send(ctrlReq.substr(43)); 
+        if(ok && !(f.waitSent(1) && f.at(0, CtrlKind::CtrlHttp, ctrlReq))) { ok = false; why = "head"; }
+        auto m = ctrlMsg(0x0030, std::string(200, '\x22'));
+        b.send(m.substr(0, 3)); pause(30);
+        b.send(m.substr(3, 10)); pause(30);
+        if(ok && f.count() != 1) { ok = false; why = "early_msg"; }
+        b.send(m.substr(13));
+        if(ok && !(f.waitSent(2) && f.at(1, CtrlKind::CtrlMsg, m) && f.count() == 2)) { ok = false; why = "msg"; }
+        std::printf("ctrl=%s%s%s msgs=%zu\n", ok ? "ok" : "bad", ok ? "" : " at=", why, f.count());
+        rc = ok ? 0 : 2;
+    } else if(c == "ctrl_bridge_garbage") {
+        Tcp g; g.connectTo(19295);
+        const char tls[] = {0x16, 0x03, 0x01, 0x00, 0x2f, 'g', 'a', 'r', 'b', 'a', 'g', 'e'};
+        g.send(std::string(tls, sizeof tls));
+        bool closed = g.closedState() == 1;
+        bool accepted = !closed || f.count() != 0;
+        std::printf("garbage=%s forwarded=%zu rejected=%llu\n", accepted ? "accepted" : "closed", f.count(), (unsigned long long)br.stats().rejected.load());
+        rc = expectAccept ? (accepted ? 0 : 2) : (accepted ? 2 : 0);
+    }
+    stop = true; th.join();
+    return rc;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -112,6 +246,10 @@ int main(int argc, char** argv) {
     if(c.rfind("data_bridge", 0) == 0) {
         bool expectForward = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-forward") expectForward = true;
         return dataBridgeCase(c, expectForward);
+    }
+    if(c.rfind("ctrl_bridge", 0) == 0) {
+        bool expectAccept = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-accept") expectAccept = true;
+        return ctrlBridgeCase(c, expectAccept);
     }
     std::printf("unknown case %s\n", c.c_str());
     return 1;

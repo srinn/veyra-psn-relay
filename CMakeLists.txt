@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -96,3 +96,9 @@ add_test(NAME bridge.data.mtu COMMAND vpr_tests data_bridge_mtu)
 set_tests_properties(bridge.data.mtu PROPERTIES PASS_REGULAR_EXPRESSION "data=ok" TIMEOUT 15)
 add_test(NAME bridge.data.foreign COMMAND vpr_tests data_bridge_foreign_source)
 set_tests_properties(bridge.data.foreign PROPERTIES PASS_REGULAR_EXPRESSION "foreign=dropped" TIMEOUT 15)
+add_test(NAME bridge.ctrl.roundtrip COMMAND vpr_tests ctrl_bridge_roundtrip)
+set_tests_properties(bridge.ctrl.roundtrip PROPERTIES PASS_REGULAR_EXPRESSION "ctrl=ok" TIMEOUT 15)
+add_test(NAME bridge.ctrl.fragmented COMMAND vpr_tests ctrl_bridge_fragmented)
+set_tests_properties(bridge.ctrl.fragmented PROPERTIES PASS_REGULAR_EXPRESSION "ctrl=ok" TIMEOUT 15)
+add_test(NAME bridge.ctrl.garbage COMMAND vpr_tests ctrl_bridge_garbage)
+set_tests_properties(bridge.ctrl.garbage PROPERTIES PASS_REGULAR_EXPRESSION "garbage=closed" TIMEOUT 15)
