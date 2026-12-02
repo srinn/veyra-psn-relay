@@ -3,6 +3,7 @@
 #include "DataBridge.h"
 #include "CtrlBridge.h"
 #include "PsnRegist.h"
+#include "DiscoveryEmu.h"
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -254,6 +255,52 @@ int registCase(const std::string& c) {
     std::printf("keys=%s account=%s elapsed_ms=%lld\n", ok && slowOk ? "ok" : "bad", accOk ? "ok" : "bad", r.elapsedMs);
     return ok && slowOk ? 0 : 2;
 }
+
+// ---- 탐색·깨우기 시험: 가짜 Veyra 가 127.0.0.1:19302 로 chiaki 형식 패킷을 보낸다 ----
+int discoveryCase(const std::string& c, bool expectReply) {
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+    std::mutex mu; std::condition_variable cv; bool woke = false; std::uint64_t cred = 0;
+    DiscoveryInfo info; info.hostId = "5c843c3eec75"; info.hostName = "PS5-123";
+    bool standby = c == "discovery_standby";
+    DiscoveryEmu emu(info, [&] { return standby ? ConsoleState::Standby : ConsoleState::Ready; },
+                     [&](std::uint64_t v) { std::lock_guard<std::mutex> l(mu); woke = true; cred = v; cv.notify_all(); },
+                     "127.0.0.1", 19302);
+    if(!emu.ok()) { std::puts("error=bind"); return 2; }
+    std::atomic<bool> stop{false};
+    std::thread th([&] { emu.pump(stop); });
+    Udp veyra;
+    int rc = 2;
+    if(c == "discovery_srch" || c == "discovery_standby") {
+        veyra.send("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n", loop(19302));
+        auto r = veyra.recv();
+        std::printf("%s", r.c_str());
+        std::string head = standby ? "HTTP/1.1 620 Server Standby\n" : "HTTP/1.1 200 Ok\n";
+        bool ok = r.rfind(head, 0) == 0 && r.find("host-id:5C843C3EEC75\n") != std::string::npos && r.find("host-type:PS5\n") != std::string::npos
+                  && r.find("host-request-port:997\n") != std::string::npos && r.find("device-discovery-protocol-version:00030010\n") != std::string::npos;
+        std::printf("srch=%s\n", ok ? "ok" : "bad");
+        rc = ok ? 0 : 2;
+    } else if(c == "discovery_wakeup") {
+        veyra.send("WAKEUP * HTTP/1.1\nclient-type:vr\nauth-type:R\nmodel:w\napp-type:r\nuser-credential:3405691582\ndevice-discovery-protocol-version:00030010\n", loop(19302));
+        bool got;
+        { std::unique_lock<std::mutex> l(mu); got = cv.wait_for(l, std::chrono::seconds(2), [&] { return woke; }); }
+        bool ok = got && cred == 3405691582ull;
+        std::printf("wake=%s credential_ok=%d\n", ok ? "psn" : "none", ok ? 1 : 0);
+        rc = ok ? 0 : 2;
+    } else { // discovery_malformed · discovery_ps4
+        if(c == "discovery_ps4") veyra.send("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00020020\n", loop(19302));
+        else {
+            veyra.send("SRCH garbage\n\x01\x02", loop(19302));
+            veyra.send(std::string("\x00\xff\x10SRCH * HTTP/1.1\n", 19), loop(19302));
+            veyra.send("WAKEUP * HTTP/1.1\nuser-credential:12ab\ndevice-discovery-protocol-version:00030010\n", loop(19302));
+        }
+        auto r = veyra.recv();  // 1초 안에 아무것도 안 와야 한다
+        bool replied = !r.empty() || woke;
+        std::printf("malformed=%s ignored=%llu\n", replied ? "replied" : "ignored", (unsigned long long)emu.stats().ignored.load());
+        rc = expectReply ? (replied ? 0 : 2) : (replied ? 2 : 0);
+    }
+    stop = true; th.join();
+    return rc;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -294,6 +341,10 @@ int main(int argc, char** argv) {
         return dataBridgeCase(c, expectForward);
     }
     if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
+    if(c.rfind("discovery_", 0) == 0) {
+        bool expectReply = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-reply") expectReply = true;
+        return discoveryCase(c, expectReply);
+    }
     if(c.rfind("ctrl_bridge", 0) == 0) {
         bool expectAccept = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-accept") expectAccept = true;
         return ctrlBridgeCase(c, expectAccept);

@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -113,3 +113,13 @@ set_tests_properties(regist.rudp.failed PROPERTIES PASS_REGULAR_EXPRESSION "erro
 vpr_test(regist.rudp.dry "keys=ok regist_key_len=8" regist --dry-run)
 vpr_fail(regist.rudp.noaccount regist --dry-run --no-account)
 vpr_fail(regist.rudp.badaccount regist --dry-run --account-id 12ab)
+add_test(NAME discovery.srch COMMAND vpr_tests discovery_srch)
+set_tests_properties(discovery.srch PROPERTIES PASS_REGULAR_EXPRESSION "srch=ok" TIMEOUT 15)
+add_test(NAME discovery.standby COMMAND vpr_tests discovery_standby)
+set_tests_properties(discovery.standby PROPERTIES PASS_REGULAR_EXPRESSION "srch=ok" TIMEOUT 15)
+add_test(NAME discovery.wakeup COMMAND vpr_tests discovery_wakeup)
+set_tests_properties(discovery.wakeup PROPERTIES PASS_REGULAR_EXPRESSION "wake=psn credential_ok=1" TIMEOUT 15)
+add_test(NAME discovery.malformed COMMAND vpr_tests discovery_malformed)
+set_tests_properties(discovery.malformed PROPERTIES PASS_REGULAR_EXPRESSION "malformed=ignored" TIMEOUT 15)
+add_test(NAME discovery.ps4 COMMAND vpr_tests discovery_ps4)
+set_tests_properties(discovery.ps4 PROPERTIES PASS_REGULAR_EXPRESSION "malformed=ignored" TIMEOUT 15)
