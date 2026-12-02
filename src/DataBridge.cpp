@@ -64,6 +64,7 @@ void DataBridge::pump(std::atomic<bool>& stop) {
             if(n <= 0) continue;
             auto t0 = clk::now();
             client_[i] = from; haveClient_[i] = true; phase_ = i;
+            if(i == 0 && !streamSeen_) { streamSeen_ = true; if(onStream_) onStream_(); }
             sendto(remote_, buf, n, 0, reinterpret_cast<const sockaddr*>(&peer_), sizeof peer_);
             ++stats_.up;
             if(stats_.forwardNs.size() < 200000) stats_.forwardNs.push_back(std::uint32_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now() - t0).count()));

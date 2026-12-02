@@ -5,6 +5,7 @@
 #include "PsnRegist.h"
 #include "DiscoveryEmu.h"
 #include "RudpCtrlTransport.h"
+#include "Serve.h"
 #include <chiaki/log.h>
 #include <chiaki/remote/rudp.h>
 #include <chrono>
@@ -350,6 +351,22 @@ int rudpTransportCase(const std::string& c, bool expectSend) {
     std::printf("rudp=%s%s%s\n", ok ? "ok" : "bad", ok ? "" : " at=", why);
     return ok ? 0 : 2;
 }
+
+int servePortBusyCase() {
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+    Udp squatter(19296);                    // 스트림 포트를 먼저 차지한다
+    ServeOptions o; o.dryRun = true; o.accessToken = "fixture-access";
+    o.haveAccount = parseAccountId("1234567890123456789", o.accountId);
+    o.logDir = fs::temp_directory_path() / "vpr_serve_busy";
+    std::error_code ec; fs::remove_all(o.logDir, ec);
+    o.ctrlPort = 19295; o.streamPort = 19296; o.senkushaPort = 19297; o.discoveryPort = 19302; o.runMs = 300;
+    std::atomic<bool> stop{false};
+    int rc = runServe(o, stop);
+    std::ifstream f(o.logDir / "vpr.log"); std::string logText((std::istreambuf_iterator<char>(f)), {});
+    bool reported = rc != 0 && logText.find("error=port busy stream 19296") != std::string::npos && logText.find("serve=ready") == std::string::npos;
+    std::printf("busy=%s rc=%d\n", reported ? "reported" : "missed", rc);
+    return reported ? 0 : 2;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -390,6 +407,7 @@ int main(int argc, char** argv) {
         return dataBridgeCase(c, expectForward);
     }
     if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
+    if(c == "serve_port_busy") return servePortBusyCase();
     if(c.rfind("rudp_transport", 0) == 0) {
         bool expectSend = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-send") expectSend = true;
         return rudpTransportCase(c, expectSend);

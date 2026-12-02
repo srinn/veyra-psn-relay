@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp src/RudpCtrlTransport.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp src/RudpCtrlTransport.cpp src/Serve.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -129,3 +129,7 @@ add_test(NAME transport.rudp.large COMMAND vpr_tests rudp_transport_large)
 set_tests_properties(transport.rudp.large PROPERTIES PASS_REGULAR_EXPRESSION "rudp=ok" TIMEOUT 15)
 add_test(NAME transport.rudp.null COMMAND vpr_tests rudp_transport_null)
 set_tests_properties(transport.rudp.null PROPERTIES PASS_REGULAR_EXPRESSION "send=rejected" TIMEOUT 15)
+vpr_test(serve.dry "serve=ready" serve --dry-run --run-ms 500 --port-base 29295 --log-dir ${CMAKE_BINARY_DIR}/serve_test)
+vpr_fail(serve.notoken serve --dry-run --no-token --port-base 29295 --log-dir ${CMAKE_BINARY_DIR}/serve_test)
+add_test(NAME serve.port_busy COMMAND vpr_tests serve_port_busy)
+set_tests_properties(serve.port_busy PROPERTIES PASS_REGULAR_EXPRESSION "busy=reported" TIMEOUT 15)

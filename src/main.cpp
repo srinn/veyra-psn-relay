@@ -7,6 +7,16 @@
 #include "ProfileWriter.h"
 #include "HolepunchLink.h"
 #include "PsnRegist.h"
+#include "Serve.h"
+#include <atomic>
+#include <cstdlib>
+#include <filesystem>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -41,6 +51,34 @@ struct DryRegist : RegistBackend {
     }
     void stop() override {}
 };
+std::atomic<bool> g_stop{false};
+#ifdef _WIN32
+BOOL WINAPI onCtrl(DWORD) { g_stop = true; return TRUE; }
+#endif
+// vpr serve [--dry-run] --access-token T | env VPR_ACCESS_TOKEN, --account-id N, --duid D, [--log-dir DIR] [--run-ms N]
+int cmdServe(const Args& a, const char* argv0) {
+    ServeOptions o;
+    o.dryRun = a.has("dry-run");
+    if(!a.has("no-token")) {
+        o.accessToken = a.get("access-token");
+        if(o.accessToken.empty()) { const char* e = std::getenv("VPR_ACCESS_TOKEN"); if(e) o.accessToken = e; }
+        if(o.accessToken.empty() && o.dryRun) o.accessToken = "fixture-access";
+    }
+    std::string id = a.get("account-id", o.dryRun ? "1234567890123456789" : "");
+    o.haveAccount = parseAccountId(id, o.accountId);
+    o.duidHex = a.get("duid");
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path exe = fs::absolute(fs::path(argv0), ec);
+    o.logDir = a.has("log-dir") ? fs::path(a.get("log-dir")) : exe.parent_path().parent_path() / "logs";
+    if(a.has("profile-dir")) o.profileDir = a.get("profile-dir");
+    o.runMs = std::stoi(a.get("run-ms", "0"));
+    if(a.has("port-base")) { int b = std::stoi(a.get("port-base")); o.ctrlPort = std::uint16_t(b); o.streamPort = std::uint16_t(b + 1); o.senkushaPort = std::uint16_t(b + 2); o.discoveryPort = std::uint16_t(b + 7); }
+#ifdef _WIN32
+    SetConsoleCtrlHandler(onCtrl, TRUE);
+#endif
+    return runServe(o, g_stop);
+}
 }
 
 int main(int argc, char** argv) {
@@ -126,6 +164,7 @@ int main(int argc, char** argv) {
         PsnRegist p(*b);
         return report(p.registerOverRudp(ro));
     }
-    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile|link|regist> [--fixture DIR] ...\n");
+    if(a.cmd == "serve") return cmdServe(a, argv[0]);
+    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile|link|regist|serve> [--fixture DIR] ...\n");
     return 1;
 }

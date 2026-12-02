@@ -2,6 +2,7 @@
 // 공식 Veyra 의 UDP(senkusha 9297·스트림 9296)를 홀펀칭 데이터 소켓 하나로 넘긴다.
 // 지연 원칙(스린 방침): 감싸지 않고, 큐·재정렬 없이 받은 버퍼를 곧바로 보낸다.
 #include <atomic>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,6 +30,8 @@ public:
     // stop 이 true 가 될 때까지 돈다
     void pump(std::atomic<bool>& stop);
     const DataBridgeStats& stats() const { return stats_; }
+    // Veyra 가 스트림 포트(9296)로 첫 패킷을 보낼 때, 그 패킷을 넘기기 전에 한 번 부른다(switch-to-stream)
+    void setStreamStartHook(std::function<void()> f) { onStream_ = std::move(f); }
 private:
     vpr_sock remote_;
     sockaddr_in peer_{};
@@ -37,6 +40,8 @@ private:
     bool haveClient_[2]{false, false};
     int phase_ = 1;              // 마지막으로 Veyra 가 보낸 로컬 포트(돌아오는 패킷 행선지)
     bool ok_ = false;
+    bool streamSeen_ = false;
+    std::function<void()> onStream_;
     DataBridgeStats stats_;
 };
 // 중앙값·p99(µs)
