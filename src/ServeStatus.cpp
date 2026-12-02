@@ -13,7 +13,7 @@ std::string valueOf(const std::string& line, const char* key) {
 std::string linkHint(const std::string& stage) {
     if(stage == "create") return "PSN 세션을 만들지 못했습니다. [PSN 로그인]으로 다시 로그인해 보세요.";
     if(stage == "upnp") return "이 PC 쪽 공유기에서 UPnP를 쓸 수 없습니다. 다른 네트워크에서 다시 시도하거나 공유기 UPnP를 켜 주세요.";
-    if(stage == "start") return "PS5가 응답하지 않습니다. PS5 절전 모드에서 '인터넷 연결 유지'가 켜져 있는지 확인하세요.";
+    if(stage == "start") return "PS5가 응답하지 않습니다. PS5가 켜져 있거나 절전 모드의 '인터넷 연결 유지'가 켜져 있는지 확인하세요.";
     if(stage == "punch") return "홀펀칭에 실패했습니다. 네트워크(NAT) 조합 문제일 수 있습니다. 집 공유기 UPnP를 켜거나 다른 네트워크에서 다시 시도하세요.";
     if(stage == "rudp") return "PS5와 제어 통로를 만들지 못했습니다. 다시 시도해 주세요.";
     return "PS5와 통로를 열지 못했습니다(" + stage + ").";
@@ -53,6 +53,14 @@ bool ServeStatus::feed(const std::string& raw) {
     while(!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
     if(line.empty()) return false;
     if(starts(line, "serve=start")) return set(RelayState::Connecting, "연결하는 중", "PSN 홀펀칭으로 PS5와 통로를 여는 중입니다.");
+    if(starts(line, "link=step")) {
+        std::string step = valueOf(line + " ", "link=step ");
+        if(step == "upnp") return set(RelayState::Connecting, "연결하는 중", "공유기(UPnP)를 확인하는 중입니다.");
+        if(step == "create") return set(RelayState::Connecting, "연결하는 중", "PSN에 연결 세션을 만드는 중입니다.");
+        if(step == "start") return set(RelayState::Connecting, "연결하는 중", "PS5에 연결을 요청하는 중입니다. PS5가 절전 중이면 깨어나는 데 시간이 걸립니다.");
+        if(step == "punch") return set(RelayState::Connecting, "연결하는 중", "홀펀칭으로 PS5와 통로를 뚫는 중입니다.");
+        return false;
+    }
     if(starts(line, "link=open")) return set(RelayState::Registering, "등록하는 중", "통로가 열렸습니다. PS5에 이번 연결을 등록하는 중입니다.");
     if(starts(line, "link=failed")) return set(RelayState::Error, "연결 실패", linkHint(valueOf(line, "stage=")));
     if(starts(line, "regist=ok")) return set(RelayState::Registering, "등록하는 중", "키를 받았습니다. Veyra 프로필을 준비하는 중입니다.");

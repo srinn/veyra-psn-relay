@@ -1,6 +1,7 @@
 #pragma once
 // PSN 세션으로 PS5 와 구멍을 뚫는다(chiaki-ng lib/src/remote/holepunch.c 사용).
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@ struct LinkOptions {
     int timeoutMs = 20000;     // 전체 상한
     bool dryRun = false;       // 네트워크 없이 흐름만 검사
     std::string fixtureDir;    // dryRun 일 때 신호 응답(session.json)
+    std::function<void(const char*)> onStep; // 단계가 바뀔 때(upnp·create·start·punch)
 };
 struct LinkResult { bool ok = false; std::string error; std::string stage; };
 

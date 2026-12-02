@@ -19,7 +19,7 @@ struct ServeOptions {
     std::string bindIp = "127.0.0.1";
     std::uint16_t ctrlPort = 9295, streamPort = 9296, senkushaPort = 9297, discoveryPort = 9302;
     int runMs = 0;                        // 0 이면 stop 이 설 때까지
-    int linkTimeoutMs = 20000, registTimeoutMs = 15000;
+    int linkTimeoutMs = 45000, registTimeoutMs = 15000;
     std::function<void(const std::string&)> onLine;
     std::function<std::string(ServeOptions&)> prepare; // 시작 전에 채울 것(실패하면 사유). 창 앱이 쓴다 // 로그 줄마다(창 앱이 상태 표시에 쓴다)
 };

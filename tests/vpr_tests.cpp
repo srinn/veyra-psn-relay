@@ -425,6 +425,17 @@ int uiStatusCase(const std::string& c, bool expectRunning) {
         if(expectRunning) return running ? 0 : 2;
         return err && tokenHint ? 0 : 2;
     }
+    if(c == "ui_status_steps") {
+        st.feed("serve=start");
+        bool ok = true;
+        const char* steps[] = {"link=step upnp", "link=step create", "link=step start", "link=step punch"};
+        const char* words[] = {"UPnP", "세션", "요청", "홀펀칭"};
+        for(int i = 0; i < 4; ++i) { st.feed(steps[i]); if(st.view().state != RelayState::Connecting || st.view().detail.find(words[i]) == std::string::npos) ok = false; }
+        st.feed("link=open");
+        ok = ok && st.view().state == RelayState::Registering;
+        std::printf("status=%s\n", ok ? "ok" : "bad");
+        return ok ? 0 : 2;
+    }
     // ui_status_noise
     st.feed("serve=start"); st.feed("link=open"); st.feed("serve=ready ctrl=9295");
     bool ok = true;

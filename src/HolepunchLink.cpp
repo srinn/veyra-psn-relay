@@ -4,6 +4,8 @@
 #include <chiaki/remote/holepunch.h>
 #include <chiaki/remote/rudp.h>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -61,27 +63,50 @@ LinkResult HolepunchLink::open(const LinkOptions& o) {
 
     session_ = chiaki_holepunch_session_init(o.accessToken.c_str(), sharedLog());
     if(!session_) { r.error = "holepunch init"; r.stage = "init"; return r; }
-    // 신호·구멍 뚫기는 오래 걸릴 수 있어 상한을 넘기면 취소한다
-    std::atomic<int> step{0};
-    auto work = std::async(std::launch::async, [&]() -> ChiakiErrorCode {
-        ChiakiErrorCode e = chiaki_holepunch_upnp_discover(session_);
-        if(e != CHIAKI_ERR_SUCCESS) return e;
-        step = 1; e = chiaki_holepunch_session_create(session_);
-        if(e != CHIAKI_ERR_SUCCESS) return e;
-        step = 2; e = chiaki_holepunch_session_start(session_, duid.data(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5);
-        if(e != CHIAKI_ERR_SUCCESS) return e;
-        step = 3; return chiaki_holepunch_session_punch_hole(session_, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL);
-    });
-    if(work.wait_until(deadline) != std::future_status::ready) {
+    // 신호·구멍 뚫기는 오래 걸릴 수 있어 상한을 넘기면 취소한다.
+    // 취소가 먹히지 않아도 영원히 기다리지 않도록 작업 스레드를 떼어 두고, 늦게 끝나면 그 세션은 버린다.
+    struct Shared {
+        std::mutex mu; std::condition_variable cv;
+        bool done = false, abandoned = false;
+        ChiakiErrorCode e = CHIAKI_ERR_SUCCESS; int step = 0;
+        std::function<void(const char*)> onStep;
+    };
+    static const char* names[] = {"upnp", "create", "start", "punch"};
+    auto sh = std::make_shared<Shared>();
+    sh->onStep = o.onStep;
+    session_t* sess = session_;
+    std::thread([sh, sess, duid] {
+        auto enter = [&](int st) {
+            std::lock_guard<std::mutex> l(sh->mu);
+            sh->step = st;
+            if(!sh->abandoned && sh->onStep) sh->onStep(names[st]);
+        };
+        enter(0);
+        ChiakiErrorCode e = chiaki_holepunch_upnp_discover(sess);
+        // UPnP 가 없어도(공유기가 지원하지 않아도) 홀펀칭은 시도한다
+        enter(1); e = chiaki_holepunch_session_create(sess);
+        if(e == CHIAKI_ERR_SUCCESS) { enter(2); e = chiaki_holepunch_session_start(sess, duid.data(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5); }
+        if(e == CHIAKI_ERR_SUCCESS) { enter(3); e = chiaki_holepunch_session_punch_hole(sess, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL); }
+        std::lock_guard<std::mutex> l(sh->mu);
+        sh->e = e; sh->done = true; sh->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lk(sh->mu);
+    if(!sh->cv.wait_until(lk, deadline, [&] { return sh->done; })) {
+        int st = sh->step;
+        lk.unlock();
         chiaki_holepunch_main_thread_cancel(session_, true);
-        work.wait();
-        static const char* names[] = {"upnp", "create", "start", "punch"};
-        r.error = "timeout"; r.stage = names[step.load()]; return r;
+        lk.lock();
+        if(!sh->cv.wait_for(lk, std::chrono::seconds(3), [&] { return sh->done; })) {
+            sh->abandoned = true;
+            session_ = nullptr; // 작업 스레드가 아직 쓰고 있으니 해제하지 않는다
+        } else {
+            sh->abandoned = true;
+        }
+        r.error = "timeout"; r.stage = names[st]; return r;
     }
-    if(auto e = work.get(); e != CHIAKI_ERR_SUCCESS) {
-        static const char* names[] = {"upnp", "create", "start", "punch"};
-        r.error = chiaki_error_string(e); r.stage = names[step.load()]; return r;
-    }
+    sh->abandoned = true;
+    if(sh->e != CHIAKI_ERR_SUCCESS) { r.error = chiaki_error_string(sh->e); r.stage = names[sh->step]; return r; }
+    lk.unlock();
     rudp_ = chiaki_rudp_init(chiaki_get_holepunch_sock(session_, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL), sharedLog());
     if(!rudp_) { r.error = "rudp init"; r.stage = "rudp"; return r; }
     r.ok = true; r.stage = "open";
