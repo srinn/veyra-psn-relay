@@ -2,6 +2,8 @@
 #include "Base64.h"
 #include "Json.h"
 
+#include <chiaki/remote/holepunch.h>
+
 namespace vpr {
 namespace {
 const char* kScope = "psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update";
@@ -30,11 +32,21 @@ AuthResult parseTokenResponse(const HttpResponse& r, std::int64_t now) {
 Headers formHeaders() { return {{"Authorization", basicAuth()}, {"Content-Type", "application/x-www-form-urlencoded"}}; }
 }
 
+// chiaki-ng(qmlbackend psnLoginUrl)처럼 로그인 주소에 클라이언트 duid 를 붙인다.
+// 이 값 없이 받은 토큰은 push WebSocket 이 403 으로 거부한다(2026-12-03 집 실측).
+std::string clientDuid() {
+    char buf[CHIAKI_DUID_STR_SIZE] = {0};
+    size_t sz = sizeof(buf);
+    if(chiaki_holepunch_generate_client_device_uid(buf, &sz) != CHIAKI_ERR_SUCCESS) return std::string();
+    return std::string(buf);
+}
+
 std::string loginUrl() {
     return std::string("https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=")
         + VPR_CLIENT_ID + "&redirect_uri=" + kRedirectPage
         + "&scope=psn:clientapp%20referenceDataService:countryConfig.read%20pushNotification:webSocket.desktop.connect%20sessionManager:remotePlaySession.system.update"
-        + "&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal&";
+        + "&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal&"
+        + "duid=" + clientDuid() + "&";
 }
 
 std::optional<std::string> extractAuthCode(const std::string& url) {
