@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -51,6 +51,11 @@ add_executable(vpr src/main.cpp)
 target_compile_options(vpr PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 target_link_libraries(vpr PRIVATE vpr_core)
 set_target_properties(vpr PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+add_executable(vpr_tests tests/vpr_tests.cpp)
+target_link_libraries(vpr_tests PRIVATE vpr_core)
+target_compile_options(vpr_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+set_target_properties(vpr_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 enable_testing()
 set(FX "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -76,3 +81,8 @@ vpr_test(psn.account.max "account_id_b64=//////////8=" account --fixture ${FX}/a
 vpr_test(psn.hosts.two "hosts=2" hosts --fixture ${FX}/hosts_two)
 vpr_fail(psn.hosts.denied hosts --fixture ${FX}/hosts_401)
 vpr_test(psn.hosts.empty "hosts=0" hosts --fixture ${FX}/hosts_empty)
+add_test(NAME profile.write.roundtrip COMMAND vpr_tests profile_roundtrip)
+set_tests_properties(profile.write.roundtrip PROPERTIES PASS_REGULAR_EXPRESSION "roundtrip=ok layout=ok" TIMEOUT 10)
+add_test(NAME profile.write.keeps_existing COMMAND vpr_tests profile_keeps_existing)
+set_tests_properties(profile.write.keeps_existing PROPERTIES PASS_REGULAR_EXPRESSION "existing=untouched" TIMEOUT 10)
+vpr_fail(profile.write.bad_host profile --dir ${CMAKE_BINARY_DIR}/profile_test --host "bad host!")

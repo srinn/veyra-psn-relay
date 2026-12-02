@@ -4,6 +4,7 @@
 #include "PsnAccount.h"
 #include "PsnAuth.h"
 #include "PsnHosts.h"
+#include "ProfileWriter.h"
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -65,6 +66,15 @@ int main(int argc, char** argv) {
         for(auto& x : r.hosts) std::printf("host name=%s duid=%s remoteplay=%d\n", x.name.c_str(), x.duid.c_str(), x.remotePlay ? 1 : 0);
         return 0;
     }
-    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts> [--fixture DIR] ...\n");
+    if(a.cmd == "profile") {
+        // 시험·수동용: 값이 0인 키로 프로필 형식만 쓴다(실제 키는 regist 단계가 채운다)
+        VeyraProfile p; p.host = a.get("host", "127.0.0.1");
+        std::filesystem::path dir = a.has("dir") ? std::filesystem::path(a.get("dir")) : veyraProfileDirectory();
+        auto w = writeVeyraProfile(p, dir);
+        if(!w.ok) return fail(w.error);
+        std::printf("profile=%s\n", w.path.string().c_str());
+        return 0;
+    }
+    std::printf("usage: vpr <login-url|exchange|refresh|account|hosts|profile> [--fixture DIR] ...\n");
     return 1;
 }
