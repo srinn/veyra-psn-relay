@@ -4,6 +4,9 @@
 #include "CtrlBridge.h"
 #include "PsnRegist.h"
 #include "DiscoveryEmu.h"
+#include "RudpCtrlTransport.h"
+#include <chiaki/log.h>
+#include <chiaki/remote/rudp.h>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -301,6 +304,52 @@ int discoveryCase(const std::string& c, bool expectReply) {
     stop = true; th.join();
     return rc;
 }
+
+// ---- RUDP ctrl 통로 시험: 가짜 PS5(UDP)가 받은 RUDP 머리를 본다 ----
+int rudpTransportCase(const std::string& c, bool expectSend) {
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+    if(c == "rudp_transport_null") {
+        RudpCtrlTransport t(nullptr);
+        std::string m = ctrlMsg(0x01fe, "hb");
+        bool sent = t.send(CtrlKind::CtrlMsg, reinterpret_cast<const std::uint8_t*>(m.data()), m.size())
+                 || t.send(CtrlKind::SwitchToStream, nullptr, 0);
+        std::printf("send=%s\n", sent ? "accepted" : "rejected");
+        return expectSend ? (sent ? 0 : 2) : (sent ? 2 : 0);
+    }
+    Udp ps5;
+    chiaki_socket_t cs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if(connect(cs, reinterpret_cast<sockaddr*>(&ps5.addr), sizeof ps5.addr) != 0) { std::puts("error=connect"); return 2; }
+    static ChiakiLog log; chiaki_log_init(&log, CHIAKI_LOG_ERROR, chiaki_log_cb_print, nullptr);
+    rudp_t* r = chiaki_rudp_init(&cs, &log);
+    if(!r) { std::puts("error=rudp init"); return 2; }
+    bool ok = true; const char* why = "";
+    {
+        RudpCtrlTransport t(r);
+        auto check = [&](std::size_t payload) {
+            std::string m = ctrlMsg(0x0030, std::string(payload - 8, '\x33'));
+            if(!t.send(CtrlKind::CtrlMsg, reinterpret_cast<const std::uint8_t*>(m.data()), m.size())) return false;
+            auto p = ps5.recv();
+            if(p.size() != 10 + m.size()) return false;
+            const auto* u = reinterpret_cast<const unsigned char*>(p.data());
+            std::uint32_t k = (std::uint32_t(u[2]) << 24) | (std::uint32_t(u[3]) << 16) | (std::uint32_t(u[4]) << 8) | u[5];
+            std::uint16_t type = std::uint16_t((u[6] << 8) | u[7]);
+            return k == 0x244F244Fu && type == 0x0230 && p.substr(10) == m;
+        };
+        if(c == "rudp_transport_ctrl") {
+            if(!check(40)) { ok = false; why = "ctrl"; }
+            if(ok && !t.send(CtrlKind::SwitchToStream, nullptr, 0)) { ok = false; why = "switch_send"; }
+            if(ok && ps5.recv().empty()) { ok = false; why = "switch_recv"; }
+        } else { // rudp_transport_large: 상한 꼭 맞는 메시지는 가고, 한 바이트 넘으면 거부
+            if(!check(RudpCtrlTransport::kMaxCtrlMessage)) { ok = false; why = "max"; }
+            std::string over(RudpCtrlTransport::kMaxCtrlMessage + 1, '\x44');
+            if(ok && t.send(CtrlKind::CtrlMsg, reinterpret_cast<const std::uint8_t*>(over.data()), over.size())) { ok = false; why = "over_accepted"; }
+        }
+    }
+    chiaki_rudp_fini(r);
+    closesocket(cs);
+    std::printf("rudp=%s%s%s\n", ok ? "ok" : "bad", ok ? "" : " at=", why);
+    return ok ? 0 : 2;
+}
 }
 int main(int argc, char** argv) {
     if(argc < 2) { std::puts("usage: vpr_tests <case> [--dir DIR]"); return 1; }
@@ -341,6 +390,10 @@ int main(int argc, char** argv) {
         return dataBridgeCase(c, expectForward);
     }
     if(c.rfind("regist_rudp", 0) == 0) return registCase(c);
+    if(c.rfind("rudp_transport", 0) == 0) {
+        bool expectSend = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-send") expectSend = true;
+        return rudpTransportCase(c, expectSend);
+    }
     if(c.rfind("discovery_", 0) == 0) {
         bool expectReply = false; for(int i = 2; i < argc; ++i) if(std::string(argv[i]) == "--expect-reply") expectReply = true;
         return discoveryCase(c, expectReply);

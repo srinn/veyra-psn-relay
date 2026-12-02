@@ -38,7 +38,7 @@ endif()
 
 add_library(vpr_core STATIC
   src/Base64.cpp src/FixtureHttp.cpp src/CurlHttp.cpp src/Json.cpp
-  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp)
+  src/PsnAuth.cpp src/PsnAccount.cpp src/PsnHosts.cpp src/ProfileWriter.cpp src/HolepunchLink.cpp src/DataBridge.cpp src/CtrlBridge.cpp src/PsnRegist.cpp src/DiscoveryEmu.cpp src/RudpCtrlTransport.cpp)
 pkg_search_module(VPR_JSONC REQUIRED json-c IMPORTED_TARGET)
 target_include_directories(vpr_core PUBLIC src "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 target_compile_definitions(vpr_core PRIVATE VPR_CLIENT_ID="${VPR_CLIENT_ID}" VPR_CLIENT_SECRET="${VPR_CLIENT_SECRET}" NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -123,3 +123,9 @@ add_test(NAME discovery.malformed COMMAND vpr_tests discovery_malformed)
 set_tests_properties(discovery.malformed PROPERTIES PASS_REGULAR_EXPRESSION "malformed=ignored" TIMEOUT 15)
 add_test(NAME discovery.ps4 COMMAND vpr_tests discovery_ps4)
 set_tests_properties(discovery.ps4 PROPERTIES PASS_REGULAR_EXPRESSION "malformed=ignored" TIMEOUT 15)
+add_test(NAME transport.rudp.ctrl COMMAND vpr_tests rudp_transport_ctrl)
+set_tests_properties(transport.rudp.ctrl PROPERTIES PASS_REGULAR_EXPRESSION "rudp=ok" TIMEOUT 15)
+add_test(NAME transport.rudp.large COMMAND vpr_tests rudp_transport_large)
+set_tests_properties(transport.rudp.large PROPERTIES PASS_REGULAR_EXPRESSION "rudp=ok" TIMEOUT 15)
+add_test(NAME transport.rudp.null COMMAND vpr_tests rudp_transport_null)
+set_tests_properties(transport.rudp.null PROPERTIES PASS_REGULAR_EXPRESSION "send=rejected" TIMEOUT 15)
