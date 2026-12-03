@@ -13,6 +13,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -159,13 +160,35 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     VeyraProfile vp; vp.host = o.bindIp; vp.accountId = o.accountId;
     vp.registrationKey = rr.keys.registKey; vp.sessionKey = rr.keys.morning; vp.consoleId = rr.keys.mac;
     auto pdir = !o.profileDir.empty() ? o.profileDir : (o.dryRun ? o.logDir / "profile_dry" : veyraProfileDirectory());
-    auto pw = writeVeyraProfile(vp, pdir, "");
+    // 중계 프로필은 콘솔마다 하나만 둔다(실행마다 새 파일이 쌓이면 Veyra 가 옛 키를 고를 수 있다)
+    std::string pid = "7670720000000000" "0000" + (rr.keys.mac.size() == 12 ? rr.keys.mac : std::string("000000000000"));
+    {
+        std::error_code ec; int removed = 0;
+        for(auto& ent : std::filesystem::directory_iterator(pdir, ec)) {
+            if(ent.path().extension() != ".dat" || ent.path().stem().string() == pid) continue;
+            auto old = readVeyraProfile(ent.path());
+            if(old && old->host == vp.host && old->consoleId == vp.consoleId) { std::filesystem::remove(ent.path(), ec); if(!ec) ++removed; }
+        }
+        if(removed) log.line("profile_cleanup removed=%d", removed);
+    }
+    auto pw = writeVeyraProfile(vp, pdir, pid);
     if(!pw.ok) return fail("profile " + pw.error);
     log.line("profile=%s", pw.path.filename().string().c_str());
 
     // 4) ctrl 중계
     std::unique_ptr<CtrlTransport> tr = o.dryRun ? std::unique_ptr<CtrlTransport>(new DryTransport)
                                                  : std::unique_ptr<CtrlTransport>(new RudpCtrlTransport(link->rudp()));
+    if(!o.dryRun) {
+        // chiaki session.c 처럼 Host 는 PS5 선택 주소:ctrl 포트, RP-Registkey 는 이번 재등록 키
+        char psIp[256] = {0};
+        chiaki_get_ps_selected_addr(link->session(), psIp);
+        unsigned psPort = chiaki_get_ps_ctrl_port(link->session());
+        std::string keyHex; static const char* hx = "0123456789abcdef";
+        for(auto b : rr.keys.registKey) { if(!b) break; keyHex.push_back(hx[b >> 4]); keyHex.push_back(hx[b & 15]); }
+        auto* rt = static_cast<RudpCtrlTransport*>(tr.get());
+        rt->setSessionRewrite(std::string(psIp) + ":" + std::to_string(psPort), keyHex);
+        log.line("rewrite host=%s:%u key_len=%zu", psIp, psPort, keyHex.size());
+    }
     CtrlBridge ctrl(*tr, o.bindIp, o.ctrlPort);
     if(!ctrl.ok()) return fail("ctrl bind");
     // 5) 탐색 흉내(링크가 열려 있으니 깨어 있음으로 답한다)

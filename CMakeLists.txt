@@ -190,3 +190,6 @@ set_tests_properties(ui.relay.async_stop PROPERTIES PASS_REGULAR_EXPRESSION "rel
 
 add_test(NAME auth.login_url.duid COMMAND vpr login-url)
 set_tests_properties(auth.login_url.duid PROPERTIES PASS_REGULAR_EXPRESSION "&duid=0000000[0-9a-f]+&" TIMEOUT 20)
+
+add_test(NAME sess.rewrite COMMAND vpr_tests sess_rewrite)
+set_tests_properties(sess.rewrite PROPERTIES PASS_REGULAR_EXPRESSION "rewrite=ok" TIMEOUT 20)

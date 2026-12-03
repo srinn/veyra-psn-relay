@@ -588,6 +588,22 @@ int main(int argc, char** argv) {
     std::string c = argv[1];
     fs::path dir = arg(argc, argv, "--dir", (fs::temp_directory_path() / "vpr_profile_test").string());
     std::error_code ec;
+    if(c == "sess_rewrite") {
+        std::string req = "GET /sie/ps5/rp/sess/init HTTP/1.1\r\nHost: 127.0.0.1:9295\r\nUser-Agent: remoteplay Windows\r\nConnection: close\r\nContent-Length: 0\r\nRP-Registkey: 6138653166356364\r\nRp-Version: 1.0\r\n\r\n";
+        int km = 9;
+        auto out = rewriteSessionHeaders(req, "192.168.0.78:9295", "6138653166356364", &km);
+        bool hostOk = out.find("\r\nHost: 192.168.0.78:9295\r\n") != std::string::npos && out.find("127.0.0.1") == std::string::npos;
+        bool keep = out.find("Rp-Version: 1.0\r\n\r\n") != std::string::npos && out.rfind("GET /sie/ps5/rp/sess/init HTTP/1.1\r\n", 0) == 0;
+        int km2 = 9;
+        auto out2 = rewriteSessionHeaders(req, "", "6161616161616161", &km2);
+        bool keyOk = km == 1 && km2 == 0 && out2.find("RP-Registkey: 6161616161616161\r\n") != std::string::npos && out2.find("Host: 127.0.0.1:9295") != std::string::npos;
+        int km3 = 9;
+        auto out3 = rewriteSessionHeaders("garbage", "1.2.3.4:1", "aa", &km3);
+        bool badOk = out3 == "garbage" && km3 == -1;
+        bool ok = hostOk && keep && keyOk && badOk;
+        std::printf("rewrite=%s host=%d keep=%d key=%d bad=%d\n", ok ? "ok" : "bad", hostOk, keep, keyOk, badOk);
+        return ok ? 0 : 2;
+    }
     if(c == "profile_roundtrip") {
         fs::remove_all(dir, ec);
         auto p = sample();

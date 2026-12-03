@@ -16,6 +16,39 @@ std::uint16_t be16(const std::uint8_t* p) { return std::uint16_t((p[0] << 8) | p
 std::uint32_t be32(const std::uint8_t* p) { return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3]; }
 }
 
+namespace {
+bool ieq(const std::string& a, const char* b) {
+    std::size_t n = std::strlen(b);
+    if(a.size() < n) return false;
+    for(std::size_t i = 0; i < n; ++i) { char x = a[i], y = b[i]; if(x >= 'A' && x <= 'Z') x = char(x + 32); if(y >= 'A' && y <= 'Z') y = char(y + 32); if(x != y) return false; }
+    return true;
+}
+std::string lower(std::string s) { for(auto& c : s) if(c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
+std::string trim(std::string s) { while(!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(0, 1); while(!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back(); return s; }
+}
+
+std::string rewriteSessionHeaders(const std::string& req, const std::string& hostPort, const std::string& keyHex, int* keyMatched) {
+    if(keyMatched) *keyMatched = -1;
+    auto end = req.find("\r\n\r\n");
+    if(end == std::string::npos) return req;
+    std::string head = req.substr(0, end + 2), rest = req.substr(end + 2), out;
+    std::size_t pos = 0;
+    while(pos < head.size()) {
+        auto e = head.find("\r\n", pos);
+        if(e == std::string::npos) e = head.size();
+        std::string line = head.substr(pos, e - pos);
+        if(!hostPort.empty() && ieq(line, "host:")) line = "Host: " + hostPort;
+        else if(ieq(line, "rp-registkey:")) {
+            std::string v = trim(line.substr(13));
+            if(keyMatched) *keyMatched = (!keyHex.empty() && lower(v) == lower(keyHex)) ? 1 : 0;
+            if(!keyHex.empty()) line = "RP-Registkey: " + keyHex;
+        }
+        out += line + "\r\n";
+        pos = e + 2;
+    }
+    return out + rest;
+}
+
 RudpCtrlTransport::RudpCtrlTransport(rudp_t* r) : r_(r) {
     auto* sp = new ChiakiStopPipe;
     if(chiaki_stop_pipe_init(sp) == CHIAKI_ERR_SUCCESS) stopPipe_ = sp; else delete sp;
@@ -46,7 +79,13 @@ bool RudpCtrlTransport::httpExchange(const std::uint8_t* d, std::size_t n, bool 
     if(isCtrl) ctrlOpen_ = false;
     if(!handshake()) return false;
     std::uint16_t remote = 0;
-    std::vector<char> req(d, d + n);
+    std::string raw(reinterpret_cast<const char*>(d), n);
+    if(!hostPort_.empty() || !keyHex_.empty()) {
+        int km = -1;
+        raw = rewriteSessionHeaders(raw, hostPort_, keyHex_, &km);
+        CHIAKI_LOGI(rudpLog(), "vpr: %s request host=%s key_match=%d", isCtrl ? "ctrl" : "session", hostPort_.c_str(), km);
+    }
+    std::vector<char> req(raw.begin(), raw.end());
     char buf[4096]; std::size_t headerSize = 0, received = 0;
     if(chiaki_send_recv_http_header_psn(r_, rudpLog(), &remote, req.data(), req.size(), buf, sizeof buf, &headerSize, &received) != CHIAKI_ERR_SUCCESS)
         return false;
