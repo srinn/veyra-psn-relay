@@ -5,7 +5,7 @@ namespace vpr {
 bool RelayController::start(ServeOptions o) {
     if(running_.exchange(true)) return false;
     if(th_.joinable()) th_.join(); // 지난 실행이 끝난 스레드
-    stop_ = false;
+    stop_ = false; userStop_ = false;
     { std::lock_guard<std::mutex> l(mu_); status_.reset(); }
     auto userCb = o.onLine;
     o.onLine = [this, userCb](const std::string& line) {
@@ -20,7 +20,9 @@ bool RelayController::start(ServeOptions o) {
             runServe(o, stop_);
             // 바로 실패한 경우(포트 막힘 등)는 빙빙 돌지 않게 멈춘다
             if(std::chrono::steady_clock::now() - ts < std::chrono::seconds(2)) break;
-        } while(o.autoWait && !stop_.load());
+            if(userStop_.load() || !o.autoWait) break;
+            stop_ = false; // 세션이 스스로 끝났다(Veyra 끊김 등) → 다시 대기
+        } while(true);
         running_ = false;
         if(cb_) { StatusView v; { std::lock_guard<std::mutex> l(mu_); v = status_.view(); } cb_("", v); }
     });
@@ -28,7 +30,7 @@ bool RelayController::start(ServeOptions o) {
 }
 
 void RelayController::stop() {
-    stop_ = true;
+    userStop_ = true; stop_ = true;
     if(th_.joinable()) th_.join();
     running_ = false;
 }
@@ -36,7 +38,7 @@ void RelayController::stop() {
 
 namespace vpr {
 bool RelayController::stopFor(int ms) {
-    stop_ = true;
+    userStop_ = true; stop_ = true;
     auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while(running_.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     if(running_.load()) { if(th_.joinable()) th_.detach(); cb_ = nullptr; return false; }
