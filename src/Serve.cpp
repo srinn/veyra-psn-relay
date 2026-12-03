@@ -206,6 +206,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             log.line("serve=standby discovery=%d listen=%d host=%s", sd ? 1 : 0, lok ? 1 : 0, hid.empty() ? "-" : hid.c_str());
             if(!lok && !sd) { if(ls != INVALID_SOCKET) closesocket_compat(ls); return fail("standby bind"); }
             while(!stop.load() && why.load() == 0) {
+                if(o.wakeNow && o.wakeNow->exchange(false)) { int z = 0; why.compare_exchange_strong(z, 3); break; }
                 if(!lok) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); continue; }
                 fd_set rd; FD_ZERO(&rd); FD_SET(ls, &rd); timeval tv{0, 100000};
                 int mx = 0;
@@ -226,7 +227,8 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             }
         }
         if(stop.load()) { log.line("serve=stopped"); return 0; }
-        log.line("serve=wake by=%s", why.load() == 1 ? "veyra_wakeup" : "veyra_connect");
+        log.line("serve=wake by=%s", why.load() == 1 ? "veyra_wakeup" : why.load() == 3 ? "user" : "veyra_connect");
+        if(o.endNow) o.endNow->store(false); // 대기 중에 눌린 세션 끊기는 버린다
     }
     if(o.prepare) {
         log.line("serve=start dry_run=%d token_len=%zu", o.dryRun ? 1 : 0, o.accessToken.size());
@@ -360,6 +362,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     while(!stop.load()) {
         if(loopPending && std::chrono::steady_clock::now() >= loopStartAt) { loopPending = false; startLoopback(); }
         if(o.runMs > 0 && std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(o.runMs)) break;
+        if(o.endNow && o.endNow->exchange(false)) { log.line("serve=user_end"); break; }
         if(o.autoWait && !o.dryRun) {
             auto nowA = std::chrono::steady_clock::now();
             if(ctrl.stats().ctrlReqs.load() > 0) {

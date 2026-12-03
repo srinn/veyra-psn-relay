@@ -5,7 +5,8 @@ namespace vpr {
 bool RelayController::start(ServeOptions o) {
     if(running_.exchange(true)) return false;
     if(th_.joinable()) th_.join(); // 지난 실행이 끝난 스레드
-    stop_ = false; userStop_ = false;
+    stop_ = false; userStop_ = false; wakeNow_ = false; endNow_ = false;
+    o.wakeNow = &wakeNow_; o.endNow = &endNow_;
     { std::lock_guard<std::mutex> l(mu_); status_.reset(); }
     auto userCb = o.onLine;
     o.onLine = [this, userCb](const std::string& line) {

@@ -29,7 +29,7 @@ constexpr wchar_t kMainClass[] = L"VeyraRelayMain";
 constexpr wchar_t kLoginClass[] = L"VeyraRelayLogin";
 constexpr wchar_t kMutexName[] = L"Local\\veyra-psn-relay-app";
 constexpr UINT WM_TRAY = WM_APP + 1, WM_RELAY_LINE = WM_APP + 2, WM_CONSOLES = WM_APP + 3, WM_LOGIN_DONE = WM_APP + 4, WM_SHOW_ME = WM_APP + 5;
-enum : int { ID_LOGIN = 101, ID_TOGGLE, ID_CONSOLE, ID_RUNLOGIN, ID_AUTOSTART, ID_LOG, ID_HEAD, ID_DETAIL, ID_ACCOUNT,
+enum : int { ID_LOGIN = 101, ID_TOGGLE, ID_PREP, ID_ENDSESS, ID_CONSOLE, ID_RUNLOGIN, ID_AUTOSTART, ID_LOG, ID_HEAD, ID_DETAIL, ID_ACCOUNT,
              ID_MENU_OPEN = 201, ID_MENU_TOGGLE, ID_MENU_EXIT };
 
 std::wstring W(const std::string& s) {
@@ -58,7 +58,7 @@ void setRunAtLogin(bool on) {
 // ---- 앱 상태(창 하나뿐이라 전역으로 둔다) ----
 struct App {
     HINSTANCE inst = nullptr;
-    HWND wnd = nullptr, head = nullptr, detail = nullptr, account = nullptr, loginBtn = nullptr, toggle = nullptr, console = nullptr,
+    HWND wnd = nullptr, head = nullptr, detail = nullptr, account = nullptr, loginBtn = nullptr, toggle = nullptr, prep = nullptr, endSess = nullptr, console = nullptr,
          runLogin = nullptr, autoStart = nullptr, log = nullptr;
     HFONT font = nullptr, bigFont = nullptr;
     NOTIFYICONDATAW tray{};
@@ -92,7 +92,9 @@ void refreshStatus() {
     bool on = g.relay && g.relay->running();
     if(!on) EnableWindow(g.toggle, TRUE);
     if(on && !IsWindowEnabled(g.toggle)) { /* 끄는 중 — 글자를 그대로 둔다 */ }
-    else SetWindowTextW(g.toggle, on ? L"중계 끄기" : L"중계 켜기");
+    else SetWindowTextW(g.toggle, on ? L"자동 연결 끄기" : L"자동 연결 켜기");
+    EnableWindow(g.prep, on);
+    EnableWindow(g.endSess, on);
     EnableWindow(g.console, !on);
     if(g.trayAdded) {
         std::wstring tip = L"Veyra PSN 중계 — " + W(v.headline);
@@ -201,7 +203,8 @@ void showMain() { ShowWindow(g.wnd, SW_SHOW); ShowWindow(g.wnd, SW_RESTORE); Set
 void trayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_MENU_OPEN, L"열기");
-    AppendMenuW(m, MF_STRING, ID_MENU_TOGGLE, (g.relay && g.relay->running()) ? L"중계 끄기" : L"중계 켜기");
+    AppendMenuW(m, MF_STRING, ID_MENU_TOGGLE, (g.relay && g.relay->running()) ? L"자동 연결 끄기" : L"자동 연결 켜기");
+    if(g.relay && g.relay->running()) { AppendMenuW(m, MF_STRING, ID_PREP, L"지금 연결 준비"); AppendMenuW(m, MF_STRING, ID_ENDSESS, L"세션 끊기"); }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ID_MENU_EXIT, L"종료");
     POINT p; GetCursorPos(&p); SetForegroundWindow(g.wnd);
@@ -219,6 +222,8 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
         switch(LOWORD(wp)) {
         case ID_LOGIN: openLogin(); return 0;
+        case ID_PREP: if(g.relay && g.relay->running()) g.relay->wakeNow(); return 0;
+        case ID_ENDSESS: if(g.relay && g.relay->running()) g.relay->endSession(); return 0;
         case ID_TOGGLE: case ID_MENU_TOGGLE: toggleRelay(); return 0;
         case ID_MENU_OPEN: showMain(); return 0;
         case ID_MENU_EXIT: g.quitting = true; DestroyWindow(h); return 0;
@@ -324,14 +329,16 @@ bool AppWindow::create(HINSTANCE inst, bool hidden) {
     g.bigFont = CreateFontW(-dpi(22), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Malgun Gothic");
     g.head = ctl(L"STATIC", L"꺼짐", SS_LEFT, 16, 12, 510, 32, ID_HEAD, g.bigFont);
     g.detail = ctl(L"STATIC", L"", SS_LEFT, 16, 46, 510, 40, ID_DETAIL, g.font);
-    g.toggle = ctl(L"BUTTON", L"중계 켜기", BS_PUSHBUTTON, 16, 94, 250, 40, ID_TOGGLE, g.bigFont);
-    g.loginBtn = ctl(L"BUTTON", L"PSN 로그인", BS_PUSHBUTTON, 276, 94, 250, 40, ID_LOGIN, g.font);
-    g.account = ctl(L"STATIC", L"", SS_LEFT, 16, 144, 510, 20, ID_ACCOUNT, g.font);
+    g.toggle = ctl(L"BUTTON", L"자동 연결 켜기", BS_PUSHBUTTON, 16, 94, 170, 40, ID_TOGGLE, g.font);
+    g.prep = ctl(L"BUTTON", L"지금 연결 준비", BS_PUSHBUTTON, 192, 94, 170, 40, ID_PREP, g.font);
+    g.endSess = ctl(L"BUTTON", L"세션 끊기", BS_PUSHBUTTON, 368, 94, 158, 40, ID_ENDSESS, g.font);
+    g.account = ctl(L"STATIC", L"", SS_LEFT, 16, 144, 350, 20, ID_ACCOUNT, g.font);
+    g.loginBtn = ctl(L"BUTTON", L"PSN 로그인", BS_PUSHBUTTON, 376, 140, 150, 26, ID_LOGIN, g.font);
     ctl(L"STATIC", L"콘솔", SS_LEFT, 16, 174, 50, 22, 0, g.font);
     g.console = ctl(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 70, 170, 456, 200, ID_CONSOLE, g.font);
     g.runLogin = ctl(L"BUTTON", L"Windows를 켜면 트레이로 시작", BS_AUTOCHECKBOX, 16, 206, 260, 22, ID_RUNLOGIN, g.font);
-    g.autoStart = ctl(L"BUTTON", L"앱을 열면 중계 자동 켜기", BS_AUTOCHECKBOX, 286, 206, 240, 22, ID_AUTOSTART, g.font);
-    ctl(L"STATIC", L"Veyra에서는 호스트 127.0.0.1 로 연결하세요.", SS_LEFT, 16, 236, 510, 20, 0, g.font);
+    g.autoStart = ctl(L"BUTTON", L"앱을 열면 자동 연결 켜기", BS_AUTOCHECKBOX, 286, 206, 240, 22, ID_AUTOSTART, g.font);
+    ctl(L"STATIC", L"Veyra에서 PS5(127.0.0.1)를 깨우거나 연결하면 통로가 자동으로 열립니다.", SS_LEFT, 16, 236, 510, 20, 0, g.font);
     g.log = ctl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT | LBS_NOSEL, 16, 262, 510, 200, ID_LOG, g.font);
     // 설정
     g.settings = AppSettings::load(appDir() / "settings.json");

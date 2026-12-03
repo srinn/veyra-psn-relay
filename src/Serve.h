@@ -12,6 +12,8 @@ struct ServeOptions {
     bool dryRun = false;
     // 자동 모드: 대기(PS5 휴식처럼 보임) → Veyra 깨우기·접속이 오면 통로를 열고, Veyra 가 끊으면 이 세션을 끝낸다
     bool autoWait = false;
+    std::atomic<bool>* wakeNow = nullptr; // 대기 중이면 바로 통로를 연다(Veyra 프로필 다시 만들기 겸)
+    std::atomic<bool>* endNow = nullptr;  // 지금 세션을 닫고 대기로
     std::string accessToken;              // 로그에 쓰지 않는다(길이만)
     std::string duidHex;
     std::array<std::uint8_t, 8> accountId{};

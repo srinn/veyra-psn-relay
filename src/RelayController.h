@@ -23,12 +23,15 @@ public:
     void requestStop() { userStop_ = true; stop_ = true; }
     // 최대 ms 만 기다리고, 그래도 안 끝나면 스레드를 떼어 둔다(앱 종료용). 끝났으면 true
     bool stopFor(int ms);
+    // 대기 중이면 바로 통로를 연다 / 지금 세션을 닫고 대기로
+    void wakeNow() { wakeNow_ = true; }
+    void endSession() { endNow_ = true; }
     bool running() const { return running_.load(); }
     StatusView view() const { std::lock_guard<std::mutex> l(mu_); return status_.view(); }
 private:
     LineCallback cb_;
     std::thread th_;
-    std::atomic<bool> stop_{false}, running_{false}, userStop_{false};
+    std::atomic<bool> stop_{false}, running_{false}, userStop_{false}, wakeNow_{false}, endNow_{false};
     mutable std::mutex mu_;
     ServeStatus status_;
 };

@@ -54,11 +54,12 @@ bool ServeStatus::feed(const std::string& raw) {
     while(!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
     if(line.empty()) return false;
     if(starts(line, "serve=standby")) {
-        std::string d = "Veyra에서 PS5(127.0.0.1)에 연결하면 자동으로 PSN 통로를 엽니다. 처음 누를 때 실패하면 몇 초 뒤 다시 연결하세요.";
+        std::string d = "Veyra에서 PS5(127.0.0.1)를 깨우거나 연결하면 자동으로 PSN 통로를 엽니다. Veyra 목록에 PS5가 없거나 미리 열어 두려면 [지금 연결 준비].";
         if(v_.state == RelayState::Error) d = "지난 연결: " + v_.headline + " — " + v_.detail + "\n" + d;
         return set(RelayState::Ready, "대기 중", d);
     }
     if(starts(line, "serve=wake")) return set(RelayState::Connecting, "연결하는 중", "Veyra 요청을 받아 PS5와 PSN 통로를 여는 중입니다(10~20초).");
+    if(starts(line, "serve=user_end")) return set(RelayState::Ready, "세션 끊음", "세션을 닫고 대기로 돌아갑니다.");
     if(starts(line, "serve=veyra_gone")) return set(RelayState::Ready, "Veyra 연결 끊김", "세션을 닫고 대기로 돌아갑니다.");
     if(starts(line, "serve=no_client")) return set(RelayState::Ready, "Veyra가 붙지 않음", "통로를 열었지만 2분 동안 Veyra가 연결하지 않아 닫고 대기로 돌아갑니다.");
     if(starts(line, "serve=start")) return set(RelayState::Connecting, "연결하는 중", "PSN 홀펀칭으로 PS5와 통로를 여는 중입니다.");
