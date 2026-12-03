@@ -62,7 +62,7 @@ void RudpCtrlTransport::pushDown(std::string s) {
     std::lock_guard<std::mutex> l(qMu_); q_.push_back(std::move(s)); qCv_.notify_all();
 }
 
-bool RudpCtrlTransport::handshake() {
+bool RudpCtrlTransport::handshake(std::uint16_t* remoteCounter) {
     if(skipHandshake_) return true;
     RudpMessage m;
     if(chiaki_rudp_send_recv(r_, &m, nullptr, 0, 0, INIT_REQUEST, INIT_RESPONSE, 8, 3) != CHIAKI_ERR_SUCCESS) return false;
@@ -70,6 +70,8 @@ bool RudpCtrlTransport::handshake() {
     std::vector<std::uint8_t> init(m.data + 8, m.data + m.data_size);
     chiaki_rudp_message_pointers_free(&m);
     if(chiaki_rudp_send_recv(r_, &m, init.data(), init.size(), 0, COOKIE_REQUEST, COOKIE_RESPONSE, 2, 3) != CHIAKI_ERR_SUCCESS) return false;
+    // chiaki session.c 처럼 COOKIE 응답의 remote_counter 를 다음 SESSION_MESSAGE 의 ack 로 쓴다(0 을 보내면 PS5 가 FINISH 로 끊는다)
+    if(remoteCounter) *remoteCounter = m.remote_counter;
     chiaki_rudp_message_pointers_free(&m);
     return true;
 }
@@ -77,8 +79,8 @@ bool RudpCtrlTransport::handshake() {
 bool RudpCtrlTransport::httpExchange(const std::uint8_t* d, std::size_t n, bool isCtrl) {
     std::lock_guard<std::mutex> l(rudpMu_);
     if(isCtrl) ctrlOpen_ = false;
-    if(!handshake()) return false;
     std::uint16_t remote = 0;
+    if(!handshake(&remote)) return false;
     std::string raw(reinterpret_cast<const char*>(d), n);
     if(!hostPort_.empty() || !keyHex_.empty()) {
         int km = -1;

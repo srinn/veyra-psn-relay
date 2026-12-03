@@ -27,7 +27,7 @@ public:
     // PS5 주소:포트와 이번 regist 키(16진수). 비우면 고치지 않는다
     void setSessionRewrite(std::string hostPort, std::string keyHex) { hostPort_ = std::move(hostPort); keyHex_ = std::move(keyHex); }
 private:
-    bool handshake();
+    bool handshake(std::uint16_t* remoteCounter = nullptr);
     bool httpExchange(const std::uint8_t* d, std::size_t n, bool isCtrl);
     void pushDown(std::string s);
     rudp_t* r_;
