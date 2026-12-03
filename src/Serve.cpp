@@ -1,3 +1,4 @@
+#include <sstream>
 #include "Serve.h"
 #include "ChiakiLogSink.h"
 #include "PushProbe.h"
@@ -125,7 +126,16 @@ void nativeEvent(ChiakiEvent* e, void* user) {
 int runNativeProbe(HolepunchLink& link, const ServeOptions& o, Log& log, std::atomic<bool>& stop) {
     ChiakiConnectInfo ci; std::memset(&ci, 0, sizeof ci);
     ci.ps5 = true; ci.host = "127.0.0.1";
-    chiaki_connect_video_profile_preset(&ci.video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_720p, CHIAKI_VIDEO_FPS_PRESET_30);
+    // native_test 파일 내용으로 Veyra 와 같은 조건을 재현한다: 1080p · 60fps · br=15000 · ds(DualSense 기능) · h265
+    std::string opt;
+    { std::ifstream nf(o.logDir / "native_test"); std::stringstream ss; ss << nf.rdbuf(); opt = ss.str(); }
+    auto has = [&opt](const char* k) { return opt.find(k) != std::string::npos; };
+    chiaki_connect_video_profile_preset(&ci.video_profile, has("1080p") ? CHIAKI_VIDEO_RESOLUTION_PRESET_1080p : CHIAKI_VIDEO_RESOLUTION_PRESET_720p,
+                                        has("60fps") ? CHIAKI_VIDEO_FPS_PRESET_60 : CHIAKI_VIDEO_FPS_PRESET_30);
+    if(auto bp = opt.find("br="); bp != std::string::npos) ci.video_profile.bitrate = unsigned(std::stoul(opt.substr(bp + 3)));
+    if(has("h265")) ci.video_profile.codec = CHIAKI_CODEC_H265;
+    ci.enable_dualsense = has("ds");
+    log.line("native opts=[%s] %ux%u@%u br=%u ds=%d", opt.c_str(), ci.video_profile.width, ci.video_profile.height, ci.video_profile.max_fps, ci.video_profile.bitrate, ci.enable_dualsense ? 1 : 0);
     ci.holepunch_session = link.session();
     std::memcpy(ci.psn_account_id, o.accountId.data(), sizeof ci.psn_account_id < o.accountId.size() ? sizeof ci.psn_account_id : o.accountId.size());
     ci.packet_loss_max = 0.05;
