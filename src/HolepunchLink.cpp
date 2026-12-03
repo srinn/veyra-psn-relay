@@ -82,6 +82,9 @@ LinkResult HolepunchLink::open(const LinkOptions& o) {
         ChiakiErrorCode e = chiaki_holepunch_upnp_discover(sess);
         // UPnP 가 없어도(공유기가 지원하지 않아도) 홀펀칭은 시도한다
         enter(1); e = chiaki_holepunch_session_create(sess);
+        // chiaki-ng streamsession 처럼 start 전에 ctrl 용 OFFER(후보 목록)를 만든다.
+        // 빠뜨리면 punch_hole 이 비어 있는 our_offer_msg 를 보내다 죽는다(2026-12-03 집 실측).
+        if(e == CHIAKI_ERR_SUCCESS) e = holepunch_session_create_offer(sess);
         if(e == CHIAKI_ERR_SUCCESS) { enter(2); e = chiaki_holepunch_session_start(sess, duid.data(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5); }
         if(e == CHIAKI_ERR_SUCCESS) { enter(3); e = chiaki_holepunch_session_punch_hole(sess, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL); }
         std::lock_guard<std::mutex> l(sh->mu);
