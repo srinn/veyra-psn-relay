@@ -32,6 +32,8 @@ public:
     const DataBridgeStats& stats() const { return stats_; }
     // Veyra 가 스트림 포트(9296)로 첫 패킷을 보낼 때, 그 패킷을 넘기기 전에 한 번 부른다(switch-to-stream)
     void setStreamStartHook(std::function<void()> f) { onStream_ = std::move(f); }
+    // 진단: 처음 maxPackets 개 패킷(방향·로컬 포트·크기·앞 16바이트)을 f 로 알린다
+    void setTraceHook(std::function<void(const char*)> f, int maxPackets) { trace_ = std::move(f); traceLeft_ = maxPackets; }
 private:
     vpr_sock remote_;
     sockaddr_in peer_{};
@@ -42,6 +44,9 @@ private:
     bool ok_ = false;
     bool streamSeen_ = false;
     std::function<void()> onStream_;
+    std::function<void(const char*)> trace_;
+    int traceLeft_ = 0;
+    void traceOne(const char* dir, int port, const char* b, int n);
     DataBridgeStats stats_;
 };
 // 중앙값·p99(µs)

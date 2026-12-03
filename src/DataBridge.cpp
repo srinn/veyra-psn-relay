@@ -1,4 +1,5 @@
 #include "DataBridge.h"
+#include <cstdio>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -43,6 +44,14 @@ DataBridge::DataBridge(vpr_sock remote, const sockaddr_in& peer, const std::stri
 }
 DataBridge::~DataBridge() { for(auto s : local_) if(s != INVALID_SOCKET) VPR_CLOSE(s); }
 
+void DataBridge::traceOne(const char* dir, int port, const char* b, int n) {
+    if(traceLeft_ <= 0 || !trace_) return;
+    --traceLeft_;
+    char line[160]; int k = std::snprintf(line, sizeof line, "data %s p=%s n=%d", dir, port == 0 ? "stream" : port == 1 ? "senkusha" : "-", n);
+    for(int j = 0; j < n && j < 16 && k < int(sizeof line) - 4; ++j) k += std::snprintf(line + k, sizeof line - k, " %02x", unsigned(static_cast<unsigned char>(b[j])));
+    trace_(line);
+}
+
 void DataBridge::pump(std::atomic<bool>& stop) {
     if(!ok_) return;
     alignas(16) char buf[2048];
@@ -67,6 +76,7 @@ void DataBridge::pump(std::atomic<bool>& stop) {
             if(i == 0 && !streamSeen_) { streamSeen_ = true; if(onStream_) onStream_(); }
             sendto(remote_, buf, n, 0, reinterpret_cast<const sockaddr*>(&peer_), sizeof peer_);
             ++stats_.up;
+            traceOne("up", i, buf, n);
             if(stats_.forwardNs.size() < 200000) stats_.forwardNs.push_back(std::uint32_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now() - t0).count()));
         }
         // PS5 → Veyra: 마지막으로 말한 로컬 포트의 주인에게
@@ -75,8 +85,11 @@ void DataBridge::pump(std::atomic<bool>& stop) {
             int n = recvfrom(remote_, buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &fl);
             if(n <= 0) continue;
             auto t0 = clk::now();
-            if(!sameAddr(from, peer_) || !haveClient_[phase_]) { ++stats_.dropped; continue; }
-            sendto(local_[phase_], buf, n, 0, reinterpret_cast<const sockaddr*>(&client_[phase_]), sizeof client_[phase_]);
+            // 스트림 전환 뒤 PS5 가 보내는 것은 모두 스트림이다(senkusha 쪽으로 돌아가는 일이 없게)
+            int dst = streamSeen_ ? 0 : phase_;
+            if(!sameAddr(from, peer_) || !haveClient_[dst]) { ++stats_.dropped; traceOne("drop", -1, buf, n); continue; }
+            sendto(local_[dst], buf, n, 0, reinterpret_cast<const sockaddr*>(&client_[dst]), sizeof client_[dst]);
+            traceOne("down", dst, buf, n);
             ++stats_.down;
             if(stats_.forwardNs.size() < 200000) stats_.forwardNs.push_back(std::uint32_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now() - t0).count()));
         }

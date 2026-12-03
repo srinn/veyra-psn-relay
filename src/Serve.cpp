@@ -279,7 +279,8 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             }
             data = std::make_unique<DataBridge>(remote, peer, o.bindIp, o.streamPort, o.senkushaPort);
             if(!data->ok()) { rc = fail("data bind"); break; }
-            data->setStreamStartHook([&] { ctrl.notifyStreamStart(); streamSeen = true; });
+            data->setStreamStartHook([&] { log.line("data switch-to-stream"); ctrl.notifyStreamStart(); streamSeen = true; });
+            data->setTraceHook([&log](const char* l) { log.line("%s", l); }, 200);
             tData = std::thread([&] { data->pump(stop); });
             log.line("data=open");
         }
