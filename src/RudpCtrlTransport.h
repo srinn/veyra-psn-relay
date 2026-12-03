@@ -36,6 +36,8 @@ public:
     // PS5 주소:포트와 이번 regist 키(16진수). 비우면 고치지 않는다
     // regist 로 받은 morning(ctrl 암호 보정에 쓴다)
     void setMorning(const std::array<std::uint8_t, 16>& m) { morning_ = m; haveMorning_ = true; }
+    // 진단: BIG 패킷 안의 Base64 런치스펙을 rpcrypt(카운터 0)로 풀어 JSON 으로 돌려준다. 못 찾으면 빈 문자열
+    std::string decodeLaunchSpec(const std::uint8_t* p, std::size_t n) const;
     void setSessionRewrite(std::string hostPort, std::string keyHex) { hostPort_ = std::move(hostPort); keyHex_ = std::move(keyHex); }
 private:
     bool handshake(std::uint16_t* remoteCounter = nullptr);

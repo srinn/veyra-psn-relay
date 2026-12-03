@@ -44,6 +44,31 @@ std::string plainHex(void* rp, std::uint64_t ctr, const std::uint8_t* p, std::si
 }
 }
 
+std::string RudpCtrlTransport::decodeLaunchSpec(const std::uint8_t* p, std::size_t n) const {
+    if(!rpcrypt_ || !p) return "";
+    auto isB64 = [](std::uint8_t c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '='; };
+    std::size_t bestAt = 0, bestLen = 0;
+    for(std::size_t i = 0; i < n;) {
+        std::size_t j = i; while(j < n && isB64(p[j])) ++j;
+        if(j - i > bestLen) { bestLen = j - i; bestAt = i; }
+        i = j + 1;
+    }
+    if(bestLen < 64) return "";
+    bestLen &= ~std::size_t(3);
+    std::vector<std::uint8_t> raw(bestLen);
+    std::size_t rawLen = raw.size();
+    if(chiaki_base64_decode(reinterpret_cast<const char*>(p + bestAt), bestLen, raw.data(), &rawLen) != CHIAKI_ERR_SUCCESS) return "b64err";
+    std::vector<std::uint8_t> ks(rawLen, 0);
+    if(chiaki_rpcrypt_encrypt(static_cast<ChiakiRPCrypt*>(rpcrypt_), 0, ks.data(), ks.data(), rawLen) != CHIAKI_ERR_SUCCESS) return "crypterr";
+    std::string out;
+    for(std::size_t i = 0; i < rawLen; ++i) {
+        unsigned char c = static_cast<unsigned char>(raw[i] ^ ks[i]);
+        if(c == 0) break;
+        out.push_back(c >= 32 && c < 127 ? char(c) : '.');
+    }
+    return out;
+}
+
 bool recryptCtrlMessage(void* rpcrypt, std::uint64_t counter, std::uint8_t* msg, std::size_t n) {
     if(!rpcrypt || !msg || n < 8) return false;
     std::uint32_t plen = (std::uint32_t(msg[0]) << 24) | (std::uint32_t(msg[1]) << 16) | (std::uint32_t(msg[2]) << 8) | msg[3];

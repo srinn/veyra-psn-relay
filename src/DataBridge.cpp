@@ -77,6 +77,7 @@ void DataBridge::pump(std::atomic<bool>& stop) {
             sendto(remote_, buf, n, 0, reinterpret_cast<const sockaddr*>(&peer_), sizeof peer_);
             ++stats_.up;
             traceOne("up", i, buf, n);
+            if(i == 0 && pkt_) pkt_(0, buf, n);
             if(stats_.forwardNs.size() < 200000) stats_.forwardNs.push_back(std::uint32_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now() - t0).count()));
         }
         // PS5 → Veyra: 마지막으로 말한 로컬 포트의 주인에게
@@ -90,6 +91,7 @@ void DataBridge::pump(std::atomic<bool>& stop) {
             if(!sameAddr(from, peer_) || !haveClient_[dst]) { ++stats_.dropped; traceOne("drop", -1, buf, n); continue; }
             sendto(local_[dst], buf, n, 0, reinterpret_cast<const sockaddr*>(&client_[dst]), sizeof client_[dst]);
             traceOne("down", dst, buf, n);
+            if(dst == 0 && pkt_) pkt_(1, buf, n);
             ++stats_.down;
             if(stats_.forwardNs.size() < 200000) stats_.forwardNs.push_back(std::uint32_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now() - t0).count()));
         }

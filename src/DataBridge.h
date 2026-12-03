@@ -34,7 +34,10 @@ public:
     void setStreamStartHook(std::function<void()> f) { onStream_ = std::move(f); }
     // 진단: 처음 maxPackets 개 패킷(방향·로컬 포트·크기·앞 16바이트)을 f 로 알린다
     void setTraceHook(std::function<void(const char*)> f, int maxPackets) { trace_ = std::move(f); traceLeft_ = maxPackets; }
+    // 진단: 스트림 포트 패킷 원본(dir 0=up 1=down)
+    void setPacketHook(std::function<void(int, const char*, int)> f) { pkt_ = std::move(f); }
 private:
+    std::function<void(int, const char*, int)> pkt_;
     vpr_sock remote_;
     sockaddr_in peer_{};
     vpr_sock local_[2];          // 0: 스트림, 1: senkusha

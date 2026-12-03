@@ -282,6 +282,20 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             if(!data->ok()) { rc = fail("data bind"); break; }
             data->setStreamStartHook([&] { log.line("data switch-to-stream"); ctrl.notifyStreamStart(); streamSeen = true; });
             data->setTraceHook([&log](const char* l) { log.line("%s", l); }, 200);
+            {
+                auto* rtp = o.dryRun ? nullptr : static_cast<RudpCtrlTransport*>(tr.get());
+                auto lsDone = std::make_shared<int>(0), downHex = std::make_shared<int>(0), upHex = std::make_shared<int>(0);
+                data->setPacketHook([&log, rtp, lsDone, downHex, upHex](int dir, const char* b, int n) {
+                    auto hex = [](const char* d, int k) { std::string r; char t[4]; for(int i = 0; i < k; ++i) { std::snprintf(t, sizeof t, "%02x", unsigned(static_cast<unsigned char>(d[i]))); r += t; } return r; };
+                    if(dir == 0) {
+                        if(rtp && *lsDone < 3 && n > 200) {
+                            std::string js = rtp->decodeLaunchSpec(reinterpret_cast<const std::uint8_t*>(b), std::size_t(n));
+                            if(!js.empty()) { ++*lsDone; for(std::size_t o2 = 0; o2 < js.size(); o2 += 700) log.line("vpr: launchspec len=%zu at=%zu %s", js.size(), o2, js.substr(o2, 700).c_str()); }
+                        }
+                        if(*upHex < 6 && n <= 200) { ++*upHex; log.line("vpr: hex up n=%d %s", n, hex(b, n).c_str()); }
+                    } else if(*downHex < 8 && n <= 400) { ++*downHex; log.line("vpr: hex down n=%d %s", n, hex(b, n).c_str()); }
+                });
+            }
             tData = std::thread([&] { data->pump(stop); });
             log.line("data=open");
         }
