@@ -422,6 +422,9 @@ int uiStatusCase(const std::string& c, bool expectRunning) {
         ServeStatus s2; s2.feed("serve=start"); s2.feed("error=no access token"); s2.feed("serve=stopped");
         bool tokenHint = s2.view().state == RelayState::Error && s2.view().detail.find("PSN 로그인") != std::string::npos;
         bool running = st.view().state == RelayState::Streaming || s2.view().state == RelayState::Streaming;
+        { ServeStatus s3; s3.feed("data=open"); s3.feed("stream=stalled down=3");
+          if(s3.view().state != RelayState::Error) { std::printf("stalled not error\n"); return 1; }
+          s3.feed("stream=running"); if(s3.view().state != RelayState::Streaming) { std::printf("running after stalled failed\n"); return 1; } }
         std::printf("status=%s state=%s\n", err && tokenHint ? "error" : "bad", relayStateName(first.state));
         if(expectRunning) return running ? 0 : 2;
         return err && tokenHint ? 0 : 2;

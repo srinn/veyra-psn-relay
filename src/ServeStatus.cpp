@@ -70,6 +70,10 @@ bool ServeStatus::feed(const std::string& raw) {
         if(v_.state == RelayState::Streaming) return false;
         return set(RelayState::Ready, "Veyra 연결됨", "Veyra가 붙었습니다. 영상이 시작되기를 기다리는 중입니다.");
     }
+    if(starts(line, "stream=stalled")) {
+        if(v_.state == RelayState::Streaming) return false;
+        return set(RelayState::Error, "영상이 오지 않음", "Veyra는 붙었지만 PS5가 영상을 보내지 않습니다. Veyra 연결을 끊고 [중계 끄기]→[중계 켜기] 뒤 다시 연결하세요. 계속되면 PS5를 재시작하세요.");
+    }
     if(starts(line, "stream=running")) return set(RelayState::Streaming, "스트리밍 중", "PS5 화면이 Veyra로 전달되고 있습니다.");
     if(starts(line, "error=")) {
         std::string msg = line.substr(6);

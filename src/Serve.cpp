@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <sstream>
 #include "Serve.h"
 #include "ChiakiLogSink.h"
@@ -267,7 +268,16 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     //    Veyra 와 똑같은 길(중계의 세션 요청·ctrl 다시 암호화·데이터 중계)을 원본 클라이언트로 재현해, 실패가 중계 탓인지 Veyra 탓인지 가른다.
     NativeCtx loopCtx; loopCtx.log = &log;
     std::unique_ptr<ChiakiSession> loopSess;
+    int loopDelaySec = 0;
     if(!o.dryRun && std::filesystem::exists(o.logDir / "loopback_test")) {
+        std::ifstream lf(o.logDir / "loopback_test"); std::stringstream ls; ls << lf.rdbuf();
+        std::string lo = ls.str(); auto dp = lo.find("delay=");
+        if(dp != std::string::npos) loopDelaySec = std::atoi(lo.c_str() + dp + 6);
+    }
+    auto loopStartAt = std::chrono::steady_clock::now() + std::chrono::seconds(loopDelaySec);
+    bool loopPending = !o.dryRun && std::filesystem::exists(o.logDir / "loopback_test");
+    if(loopPending) log.line("loopback=scheduled delay_s=%d", loopDelaySec);
+    auto startLoopback = [&]() {
         ChiakiConnectInfo lci; std::memset(&lci, 0, sizeof lci);
         lci.ps5 = true; lci.host = "127.0.0.1";
         chiaki_connect_video_profile_preset(&lci.video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_1080p, CHIAKI_VIDEO_FPS_PRESET_60);
@@ -283,17 +293,19 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             if(chiaki_session_start(loopSess.get()) != CHIAKI_ERR_SUCCESS) { log.line("loopback=start_fail"); chiaki_session_fini(loopSess.get()); loopSess.reset(); }
             else log.line("loopback=started (원본 chiaki LAN 클라이언트 → 127.0.0.1 중계)");
         }
-    }
+    };
 
 
     // 6) 데이터 중계: ctrl 이 열린 뒤 DATA 구멍을 뚫고 붙인다
     std::unique_ptr<DataBridge> data; std::thread tData;
     vpr_sock dryRemote = INVALID_SOCKET;
     std::atomic<bool> streamSeen{false};
-    std::uint64_t downAtStream = 0; bool runningLogged = false;
+    std::uint64_t downAtStream = 0; bool runningLogged = false, stallLogged = false;
+    auto streamAt = std::chrono::steady_clock::now();
     auto lastStats = std::chrono::steady_clock::now();
     int rc = 0;
     while(!stop.load()) {
+        if(loopPending && std::chrono::steady_clock::now() >= loopStartAt) { loopPending = false; startLoopback(); }
         if(o.runMs > 0 && std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(o.runMs)) break;
         if(!data && (o.dryRun || ctrl.stats().ctrlReqs.load() > 0)) {
             sockaddr_in peer{}; vpr_sock remote = INVALID_SOCKET;
@@ -319,8 +331,8 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
                 rtg->setSwitchAckHook([dg] { dg->releaseStream(); });
             }
             data->setStreamStartHook([&] { log.line("data switch-to-stream"); ctrl.notifyStreamStart(); streamSeen = true; });
-            data->setTraceHook([&log](const char* l) { log.line("%s", l); }, 200);
-            {
+            data->setTraceHook([&log](const char* l) { log.line("%s", l); }, std::filesystem::exists(o.logDir / "trace_packets") ? 200 : 60);
+            if(std::filesystem::exists(o.logDir / "trace_packets")) {
                 auto* rtp = o.dryRun ? nullptr : static_cast<RudpCtrlTransport*>(tr.get());
                 auto lsDone = std::make_shared<int>(0), downHex = std::make_shared<int>(0), upHex = std::make_shared<int>(0);
                 data->setPacketHook([&log, rtp, lsDone, downHex, upHex](int dir, const char* b, int n) {
@@ -339,8 +351,11 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             log.line("data=open");
         }
         if(data && streamSeen && !runningLogged) {
-            if(downAtStream == 0) downAtStream = data->stats().down + 1;
-            else if(data->stats().down >= downAtStream) { log.line("stream=running"); runningLogged = true; }
+            if(downAtStream == 0) { downAtStream = data->stats().down + 1; streamAt = std::chrono::steady_clock::now(); }
+            else if(data->stats().down >= downAtStream + 200) { log.line("stream=running"); runningLogged = true; }
+            else if(!stallLogged && std::chrono::steady_clock::now() - streamAt > std::chrono::seconds(15)) {
+                log.line("stream=stalled down=%llu", (unsigned long long)(data->stats().down - downAtStream + 1)); stallLogged = true;
+            }
         }
         if(data && std::chrono::steady_clock::now() - lastStats >= std::chrono::seconds(10)) {
             lastStats = std::chrono::steady_clock::now();
