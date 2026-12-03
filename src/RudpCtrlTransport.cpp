@@ -3,6 +3,9 @@
 #include <chiaki/log.h>
 #include "ChiakiLogSink.h"
 #include <chiaki/remote/rudp.h>
+#include <chiaki/rpcrypt.h>
+#include <chiaki/base64.h>
+#include <chiaki/common.h>
 #include <chiaki/stoppipe.h>
 #include <chrono>
 #include <cstring>
@@ -25,6 +28,38 @@ bool ieq(const std::string& a, const char* b) {
 }
 std::string lower(std::string s) { for(auto& c : s) if(c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
 std::string trim(std::string s) { while(!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(0, 1); while(!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back(); return s; }
+}
+
+bool recryptCtrlMessage(void* rpcrypt, std::uint64_t counter, std::uint8_t* msg, std::size_t n) {
+    if(!rpcrypt || !msg || n < 8) return false;
+    std::uint32_t plen = (std::uint32_t(msg[0]) << 24) | (std::uint32_t(msg[1]) << 16) | (std::uint32_t(msg[2]) << 8) | msg[3];
+    if(plen == 0 || std::size_t(plen) + 8 > n) return false;
+    auto* rp = static_cast<ChiakiRPCrypt*>(rpcrypt);
+    std::vector<std::uint8_t> plain(plen);
+    if(chiaki_rpcrypt_decrypt(rp, counter, msg + 8, plain.data(), plen) != CHIAKI_ERR_SUCCESS) return false;
+    return chiaki_rpcrypt_encrypt(rp, counter + 1, plain.data(), msg + 8, plen) == CHIAKI_ERR_SUCCESS;
+}
+
+int countEncryptedCtrlHeaders(const std::string& req) {
+    static const char* names[] = {"\r\nrp-auth:", "\r\nrp-did:", "\r\nrp-ostype:", "\r\nrp-startbitrate:", "\r\nrp-streamingtype:"};
+    std::string low = req; for(auto& ch : low) if(ch >= 'A' && ch <= 'Z') ch = char(ch + 32);
+    int n = 0; for(auto* nm : names) if(low.find(nm) != std::string::npos) ++n;
+    return n;
+}
+
+bool parseRpNonce(const std::string& resp, std::uint8_t out[16]) {
+    std::string low = resp; for(auto& ch : low) if(ch >= 'A' && ch <= 'Z') ch = char(ch + 32);
+    auto p = low.find("\r\nrp-nonce:");
+    if(p == std::string::npos) return false;
+    p += 11;
+    auto e = resp.find("\r\n", p);
+    std::string v = resp.substr(p, e == std::string::npos ? std::string::npos : e - p);
+    while(!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(0, 1);
+    while(!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+    std::uint8_t buf[64]; std::size_t sz = sizeof buf;
+    if(chiaki_base64_decode(v.c_str(), v.size(), buf, &sz) != CHIAKI_ERR_SUCCESS || sz != 16) return false;
+    std::memcpy(out, buf, 16);
+    return true;
 }
 
 std::string rewriteSessionHeaders(const std::string& req, const std::string& hostPort, const std::string& keyHex, int* keyMatched) {
@@ -54,6 +89,7 @@ RudpCtrlTransport::RudpCtrlTransport(rudp_t* r) : r_(r) {
     if(chiaki_stop_pipe_init(sp) == CHIAKI_ERR_SUCCESS) stopPipe_ = sp; else delete sp;
 }
 RudpCtrlTransport::~RudpCtrlTransport() {
+    delete static_cast<ChiakiRPCrypt*>(rpcrypt_); rpcrypt_ = nullptr;
     if(stopPipe_) { auto* sp = static_cast<ChiakiStopPipe*>(stopPipe_); chiaki_stop_pipe_fini(sp); delete sp; }
 }
 
@@ -88,10 +124,23 @@ bool RudpCtrlTransport::httpExchange(const std::uint8_t* d, std::size_t n, bool 
         CHIAKI_LOGI(rudpLog(), "vpr: %s request host=%s key_match=%d", isCtrl ? "ctrl" : "session", hostPort_.c_str(), km);
     }
     std::vector<char> req(raw.begin(), raw.end());
+    int encHeaders = isCtrl ? countEncryptedCtrlHeaders(raw) : 0;
     char buf[4096]; std::size_t headerSize = 0, received = 0;
     if(chiaki_send_recv_http_header_psn(r_, rudpLog(), &remote, req.data(), req.size(), buf, sizeof buf, &headerSize, &received) != CHIAKI_ERR_SUCCESS)
         return false;
     pushDown(std::string(buf, received));
+    if(!isCtrl) {
+        std::uint8_t nn[16];
+        if(parseRpNonce(std::string(buf, received), nn)) { std::memcpy(nonce_.data(), nn, 16); haveNonce_ = true; }
+    }
+    if(isCtrl && haveNonce_ && haveMorning_ && std::string(buf, received).find(" 200 ") != std::string::npos) {
+        if(!rpcrypt_) rpcrypt_ = new ChiakiRPCrypt;
+        chiaki_rpcrypt_init_auth(static_cast<ChiakiRPCrypt*>(rpcrypt_), CHIAKI_TARGET_PS5_1, nonce_.data(), morning_.data());
+        veyraCounter_ = std::uint64_t(encHeaders); cryptReady_ = true; recryptLogged_ = 0;
+        CHIAKI_LOGI(rudpLog(), "vpr: ctrl crypt fix ready start_counter=%d", encHeaders);
+    } else if(isCtrl) {
+        CHIAKI_LOGW(rudpLog(), "vpr: ctrl crypt fix NOT ready nonce=%d morning=%d", haveNonce_ ? 1 : 0, haveMorning_ ? 1 : 0);
+    }
     if(isCtrl) {
         chiaki_rudp_send_ack_message(r_, remote);
         ctrlOpen_ = true;
@@ -110,6 +159,16 @@ bool RudpCtrlTransport::send(CtrlKind k, const std::uint8_t* d, std::size_t n) {
     case CtrlKind::CtrlMsg: {
         if(n == 0 || n > kMaxCtrlMessage) return false;
         std::vector<std::uint8_t> m(d, d + n); // chiaki 는 const 가 아닌 포인터를 받는다
+        if(cryptReady_ && n >= 8) {
+            std::uint32_t plen = (std::uint32_t(m[0]) << 24) | (std::uint32_t(m[1]) << 16) | (std::uint32_t(m[2]) << 8) | m[3];
+            std::uint16_t type = std::uint16_t((m[4] << 8) | m[5]);
+            if(plen > 0) {
+                // LOGIN_PIN_REP(0x8004)는 원본도 PSN 에서 LAN 과 같은 카운터를 쓴다
+                bool ok = type == 0x8004 ? true : recryptCtrlMessage(rpcrypt_, veyraCounter_, m.data(), m.size());
+                if(recryptLogged_ < 12) { ++recryptLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ctrl recrypt type=0x%x len=%u counter=%llu->%llu ok=%d", unsigned(type), unsigned(plen), (unsigned long long)veyraCounter_, (unsigned long long)(veyraCounter_ + (type == 0x8004 ? 0 : 1)), ok ? 1 : 0); }
+                ++veyraCounter_;
+            }
+        }
         return chiaki_rudp_send_ctrl_message(r_, m.data(), m.size()) == CHIAKI_ERR_SUCCESS;
     }
     case CtrlKind::SwitchToStream:

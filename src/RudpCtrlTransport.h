@@ -7,6 +7,8 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <array>
+#include <cstdint>
 #include <string>
 
 struct rudp_t;
@@ -14,6 +16,13 @@ struct rudp_t;
 namespace vpr {
 // PSN 경로 세션 요청 머리 고치기(chiaki session.c 와 같게): Host 를 PS5 선택 주소:ctrl 포트로,
 // RP-Registkey 를 이번 재등록 키로 바꾼다. keyMatched 에는 원래 키가 이번 키와 같았는지 넣는다(-1 = 머리 없음).
+// PSN 경로 ctrl 암호 카운터 보정(chiaki ctrl.c 1347행: PS5+RUDP 면 ctrl 요청 뒤 crypt_counter_local 을 한 칸 건너뛴다).
+// Veyra(LAN 규칙)가 counter 로 암호화한 ctrl 메시지(머리 8 + payload)를 counter+1 로 다시 암호화한다. rpcrypt 는 ChiakiRPCrypt*
+bool recryptCtrlMessage(void* rpcrypt, std::uint64_t counter, std::uint8_t* msg, std::size_t n);
+// ctrl 요청 머리 중 암호화된 RP 머리(Auth·Did·OSType·StartBitrate·StreamingType) 수 = Veyra 가 쓴 카운터 수
+int countEncryptedCtrlHeaders(const std::string& req);
+// 세션 응답의 RP-Nonce(base64 16바이트)
+bool parseRpNonce(const std::string& resp, std::uint8_t out[16]);
 std::string rewriteSessionHeaders(const std::string& req, const std::string& hostPort, const std::string& keyHex, int* keyMatched);
 class RudpCtrlTransport : public CtrlTransport {
 public:
@@ -25,6 +34,8 @@ public:
     // 시험용: INIT/COOKIE 를 건너뛴다(가짜 PS5 가 RUDP 핸드셰이크를 모를 때)
     void skipHandshakeForTest(bool v) { skipHandshake_ = v; }
     // PS5 주소:포트와 이번 regist 키(16진수). 비우면 고치지 않는다
+    // regist 로 받은 morning(ctrl 암호 보정에 쓴다)
+    void setMorning(const std::array<std::uint8_t, 16>& m) { morning_ = m; haveMorning_ = true; }
     void setSessionRewrite(std::string hostPort, std::string keyHex) { hostPort_ = std::move(hostPort); keyHex_ = std::move(keyHex); }
 private:
     bool handshake(std::uint16_t* remoteCounter = nullptr);
@@ -38,5 +49,10 @@ private:
     bool skipHandshake_ = false;
     void* stopPipe_ = nullptr;          // ChiakiStopPipe*
     std::string hostPort_, keyHex_;
+    std::array<std::uint8_t, 16> morning_{}, nonce_{};
+    bool haveMorning_ = false, haveNonce_ = false, cryptReady_ = false;
+    void* rpcrypt_ = nullptr;           // ChiakiRPCrypt*
+    std::uint64_t veyraCounter_ = 0;
+    int recryptLogged_ = 0;
 };
 }

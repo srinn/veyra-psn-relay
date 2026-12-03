@@ -241,6 +241,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         for(auto b : rr.keys.registKey) { if(!b) break; keyHex.push_back(hx[b >> 4]); keyHex.push_back(hx[b & 15]); }
         auto* rt = static_cast<RudpCtrlTransport*>(tr.get());
         rt->setSessionRewrite(std::string(psIp) + ":" + std::to_string(psPort), keyHex);
+        rt->setMorning(rr.keys.morning);
         log.line("rewrite host=%s:%u key_len=%zu", psIp, psPort, keyHex.size());
     }
     CtrlBridge ctrl(*tr, o.bindIp, o.ctrlPort);

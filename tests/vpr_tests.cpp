@@ -15,6 +15,7 @@
 #include "Http.h"
 #include <chiaki/log.h>
 #include <chiaki/remote/rudp.h>
+#include <chiaki/rpcrypt.h>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -588,6 +589,27 @@ int main(int argc, char** argv) {
     std::string c = argv[1];
     fs::path dir = arg(argc, argv, "--dir", (fs::temp_directory_path() / "vpr_profile_test").string());
     std::error_code ec;
+    if(c == "ctrl_recrypt") {
+        ChiakiRPCrypt rp; std::uint8_t nonce[16], morning[16];
+        for(int i = 0; i < 16; ++i) { nonce[i] = std::uint8_t(0x10 + i); morning[i] = std::uint8_t(0xa0 + i); }
+        chiaki_rpcrypt_init_auth(&rp, CHIAKI_TARGET_PS5_1, nonce, morning);
+        const std::uint8_t plain[4] = {0x00, 0x00, 0x00, 0x00};
+        std::uint8_t msg[12] = {0x00, 0x00, 0x00, 0x04, 0x09, 0x10, 0x00, 0x00};
+        chiaki_rpcrypt_encrypt(&rp, 5, plain, msg + 8, 4);           // Veyra(LAN): 카운터 5
+        bool okCall = recryptCtrlMessage(&rp, 5, msg, sizeof msg);
+        std::uint8_t back[4]; chiaki_rpcrypt_decrypt(&rp, 6, msg + 8, back, 4);   // PS5(PSN): 카운터 6 으로 푼다
+        bool same = std::memcmp(back, plain, 4) == 0;
+        std::uint8_t bad[12] = {0x00, 0x00, 0x00, 0x09, 0x09, 0x10, 0x00, 0x00};
+        bool rejectShort = !recryptCtrlMessage(&rp, 5, bad, sizeof bad) && !recryptCtrlMessage(nullptr, 5, msg, sizeof msg);
+        std::string req = "GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\nHost: x\r\nRP-Auth: a\r\nRP-Version: 1.0\r\nRP-Did: b\r\nRP-OSType: c\r\nRP-ConPath: 1\r\nRP-StartBitrate: d\r\nRP-StreamingType: e\r\n\r\n";
+        bool countOk = countEncryptedCtrlHeaders(req) == 5 && countEncryptedCtrlHeaders("GET / HTTP/1.1\r\n\r\n") == 0;
+        std::uint8_t nn[16];
+        bool nonceOk = parseRpNonce("HTTP/1.1 200 OK\r\nRP-Nonce: EBESExQVFhcYGRobHB0eHw==\r\n\r\n", nn) && nn[0] == 0x10 && nn[15] == 0x1f
+                       && !parseRpNonce("HTTP/1.1 200 OK\r\n\r\n", nn) && !parseRpNonce("HTTP/1.1 200 OK\r\nRP-Nonce: AAAA\r\n\r\n", nn);
+        bool ok = okCall && same && rejectShort && countOk && nonceOk;
+        std::printf("recrypt=%s call=%d same=%d reject=%d count=%d nonce=%d\n", ok ? "ok" : "bad", okCall, same, rejectShort, countOk, nonceOk);
+        return ok ? 0 : 2;
+    }
     if(c == "sess_rewrite") {
         std::string req = "GET /sie/ps5/rp/sess/init HTTP/1.1\r\nHost: 127.0.0.1:9295\r\nUser-Agent: remoteplay Windows\r\nConnection: close\r\nContent-Length: 0\r\nRP-Registkey: 6138653166356364\r\nRp-Version: 1.0\r\n\r\n";
         int km = 9;

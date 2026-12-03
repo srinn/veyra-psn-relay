@@ -193,3 +193,6 @@ set_tests_properties(auth.login_url.duid PROPERTIES PASS_REGULAR_EXPRESSION "&du
 
 add_test(NAME sess.rewrite COMMAND vpr_tests sess_rewrite)
 set_tests_properties(sess.rewrite PROPERTIES PASS_REGULAR_EXPRESSION "rewrite=ok" TIMEOUT 20)
+
+add_test(NAME ctrl.recrypt COMMAND vpr_tests ctrl_recrypt)
+set_tests_properties(ctrl.recrypt PROPERTIES PASS_REGULAR_EXPRESSION "recrypt=ok" TIMEOUT 20)
