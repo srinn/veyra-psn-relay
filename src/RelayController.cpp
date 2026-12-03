@@ -15,7 +15,12 @@ bool RelayController::start(ServeOptions o) {
         if(cb_) cb_(line, v);
     };
     th_ = std::thread([this, o] {
-        runServe(o, stop_);
+        do {
+            auto ts = std::chrono::steady_clock::now();
+            runServe(o, stop_);
+            // 바로 실패한 경우(포트 막힘 등)는 빙빙 돌지 않게 멈춘다
+            if(std::chrono::steady_clock::now() - ts < std::chrono::seconds(2)) break;
+        } while(o.autoWait && !stop_.load());
         running_ = false;
         if(cb_) { StatusView v; { std::lock_guard<std::mutex> l(mu_); v = status_.view(); } cb_("", v); }
     });

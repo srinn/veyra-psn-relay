@@ -151,8 +151,10 @@ void CtrlBridge::pump(std::atomic<bool>& stop) {
         if(c == INVALID_SOCKET) continue;
         int one = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
         { std::lock_guard<std::mutex> l(clientMu_); client_ = c; }
+        clientActive_ = true;
         serveClient(c, stop);
         { std::lock_guard<std::mutex> l(clientMu_); client_ = INVALID_SOCKET; }
+        clientActive_ = false;
         VPR_CLOSE(c);
     }
     down.join();

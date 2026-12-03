@@ -35,6 +35,7 @@ public:
     // 스트림 시작 직전(데이터 중계가 9296 첫 패킷을 볼 때) 부른다. 세션마다 한 번만 보낸다
     bool notifyStreamStart();
     const CtrlBridgeStats& stats() const { return stats_; }
+    bool clientActive() const { return clientActive_.load(); }
     static constexpr std::size_t kMaxHead = 16384;     // HTTP 머리 상한
     static constexpr std::uint32_t kMaxCtrl = 1 << 20; // ctrl 메시지 본문 상한
 private:
@@ -48,6 +49,7 @@ private:
     vpr_sock client_;
     std::mutex clientMu_, sendMu_;
     std::atomic<bool> switched_{false};
+    std::atomic<bool> clientActive_{false};
     bool ok_ = false;
     CtrlBridgeStats stats_;
 };

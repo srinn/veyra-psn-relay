@@ -133,6 +133,7 @@ void startRelay() {
     ServeOptions o;
     o.logDir = appDir() / "logs";
     o.duidHex = g.settings.duid;
+    o.autoWait = true; // Veyra 가 깨우거나 접속하면 자동으로 켜고, 끊으면 대기로
     auto file = g.tokenFile();
     o.prepare = [file](ServeOptions& x) { return prepareLiveOptions(x, file); };
     g.relay->start(o);

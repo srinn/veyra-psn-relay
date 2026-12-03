@@ -106,6 +106,13 @@ struct DryRegistBackend : RegistBackend {
 // ── 진단: chiaki-ng 원본 세션 흐름(자체 regist → 세션 요청 → ctrl → data 펀칭 → 스트림)을 그대로 돌린다.
 //    로그 폴더에 native_test 파일이 있을 때만. Veyra 중계와 비교해 어디서 갈리는지 보려는 것이다.
 namespace {
+void closesocket_compat(vpr_sock s) {
+#ifdef _WIN32
+    closesocket(s);
+#else
+    close(s);
+#endif
+}
 struct NativeCtx { Log* log = nullptr; std::mutex mu; std::condition_variable cv; bool quit = false; bool connected = false; };
 void nativeEvent(ChiakiEvent* e, void* user) {
     auto* c = static_cast<NativeCtx*>(user);
@@ -177,6 +184,50 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     struct SinkGuard { ~SinkGuard() { setChiakiLogSink({}); } } sinkGuard;
     auto t0 = std::chrono::steady_clock::now();
     auto fail = [&](const std::string& why) { log.line("error=%s", why.c_str()); return 2; };
+    if(o.autoWait && !o.dryRun) {
+        // 대기: PS5 가 휴식 중인 것처럼 답하다가, Veyra 의 깨우기(WAKEUP) 또는 9295 접속이 오면 통로를 연다.
+        // (Veyra 의 세션 요청은 5초만 기다리므로, 접속으로 깨운 첫 시도는 실패하고 다음 시도에 붙는다)
+        std::string hid;
+        { std::ifstream hf(o.logDir / "last_host_id.txt"); std::getline(hf, hid); }
+        std::atomic<int> why{0};
+        {
+            std::unique_ptr<DiscoveryEmu> sd;
+            std::thread tsd;
+            if(hid.size() == 12) {
+                DiscoveryInfo sdi; sdi.hostId = hid;
+                sd = std::make_unique<DiscoveryEmu>(sdi, [] { return ConsoleState::Standby; }, [&why](std::uint64_t) { int z = 0; why.compare_exchange_strong(z, 1); }, o.bindIp, o.discoveryPort);
+                if(!sd->ok()) sd.reset();
+                else tsd = std::thread([&] { sd->pump(stop); });
+            }
+            vpr_sock ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            { int one = 1; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one); }
+            sockaddr_in la{}; la.sin_family = AF_INET; la.sin_port = htons(o.ctrlPort); inet_pton(AF_INET, o.bindIp.c_str(), &la.sin_addr);
+            bool lok = ls != INVALID_SOCKET && bind(ls, reinterpret_cast<sockaddr*>(&la), sizeof la) == 0 && listen(ls, 4) == 0;
+            log.line("serve=standby discovery=%d listen=%d host=%s", sd ? 1 : 0, lok ? 1 : 0, hid.empty() ? "-" : hid.c_str());
+            if(!lok && !sd) { if(ls != INVALID_SOCKET) closesocket_compat(ls); return fail("standby bind"); }
+            while(!stop.load() && why.load() == 0) {
+                if(!lok) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); continue; }
+                fd_set rd; FD_ZERO(&rd); FD_SET(ls, &rd); timeval tv{0, 100000};
+                int mx = 0;
+#ifndef _WIN32
+                mx = int(ls) + 1;
+#endif
+                if(select(mx, &rd, nullptr, nullptr, &tv) > 0) {
+                    vpr_sock c = accept(ls, nullptr, nullptr);
+                    if(c != INVALID_SOCKET) closesocket_compat(c);
+                    int z = 0; why.compare_exchange_strong(z, 2);
+                }
+            }
+            if(ls != INVALID_SOCKET) closesocket_compat(ls);
+            if(sd) {
+                // 대기용 탐색 응답기를 멈춘다(stop 은 세션 전체 것이라 따로 끊을 수 없으니 소켓을 닫아 pump 를 빠져나오게 한다)
+                sd->shutdown();
+                if(tsd.joinable()) tsd.join();
+            }
+        }
+        if(stop.load()) { log.line("serve=stopped"); return 0; }
+        log.line("serve=wake by=%s", why.load() == 1 ? "veyra_wakeup" : "veyra_connect");
+    }
     if(o.prepare) {
         log.line("serve=start dry_run=%d token_len=%zu", o.dryRun ? 1 : 0, o.accessToken.size());
         auto e = o.prepare(o);
@@ -220,6 +271,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     RegistOptions ro; ro.accountId = o.accountId; ro.haveAccount = o.haveAccount; ro.timeoutMs = o.registTimeoutMs;
     auto rr = PsnRegist(*rb).registerOverRudp(ro);
     if(!rr.ok) return fail(rr.error);
+    { std::ofstream hf(o.logDir / "last_host_id.txt", std::ios::trunc); hf << rr.keys.mac; }
     log.line("regist=ok key_type=%u mac=%s nickname=%s elapsed_ms=%lld", rr.keys.keyType, rr.keys.mac.c_str(), rr.keys.nickname.c_str(), rr.elapsedMs);
     // 3) Veyra 프로필(127.0.0.1 → 이 중계)
     VeyraProfile vp; vp.host = o.bindIp; vp.accountId = o.accountId;
@@ -301,12 +353,21 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     vpr_sock dryRemote = INVALID_SOCKET;
     std::atomic<bool> streamSeen{false};
     std::uint64_t downAtStream = 0; bool runningLogged = false, stallLogged = false;
+    auto readyAt = std::chrono::steady_clock::now(), lastClientAt = readyAt; bool sawCtrl = false;
     auto streamAt = std::chrono::steady_clock::now();
     auto lastStats = std::chrono::steady_clock::now();
     int rc = 0;
     while(!stop.load()) {
         if(loopPending && std::chrono::steady_clock::now() >= loopStartAt) { loopPending = false; startLoopback(); }
         if(o.runMs > 0 && std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(o.runMs)) break;
+        if(o.autoWait && !o.dryRun) {
+            auto nowA = std::chrono::steady_clock::now();
+            if(ctrl.stats().ctrlReqs.load() > 0) {
+                if(!sawCtrl) { sawCtrl = true; lastClientAt = nowA; }
+                if(ctrl.clientActive()) lastClientAt = nowA;
+                else if(nowA - lastClientAt > std::chrono::seconds(3)) { log.line("serve=veyra_gone"); break; }
+            } else if(nowA - readyAt > std::chrono::seconds(120)) { log.line("serve=no_client"); break; }
+        }
         if(!data && (o.dryRun || ctrl.stats().ctrlReqs.load() > 0)) {
             sockaddr_in peer{}; vpr_sock remote = INVALID_SOCKET;
             if(o.dryRun) {

@@ -60,6 +60,7 @@ BOOL WINAPI onCtrl(DWORD) { g_stop = true; return TRUE; }
 int cmdServe(const Args& a, const char* argv0) {
     ServeOptions o;
     o.dryRun = a.has("dry-run");
+    o.autoWait = a.has("auto");
     if(!a.has("no-token")) {
         o.accessToken = a.get("access-token");
         if(o.accessToken.empty()) { const char* e = std::getenv("VPR_ACCESS_TOKEN"); if(e) o.accessToken = e; }

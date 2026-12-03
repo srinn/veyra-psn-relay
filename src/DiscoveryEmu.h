@@ -28,8 +28,11 @@ public:
     // 요청 하나에 대한 응답 바이트. 답하지 않을 때(깨우기·형식 오류)는 빈 문자열
     std::string respond(const std::string& request);
     void pump(std::atomic<bool>& stop);
+    // pump 를 빠져나오게 한다(stop 과 무관하게)
+    void shutdown() { down_.store(true); }
     const DiscoveryStats& stats() const { return stats_; }
 private:
+    std::atomic<bool> down_{false};
     DiscoveryInfo info_;
     std::function<ConsoleState()> state_;
     std::function<void(std::uint64_t)> onWake_;

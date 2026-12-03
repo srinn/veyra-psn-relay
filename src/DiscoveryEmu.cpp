@@ -83,7 +83,7 @@ std::string DiscoveryEmu::respond(const std::string& req) {
 void DiscoveryEmu::pump(std::atomic<bool>& stop) {
     if(!ok_) return;
     char buf[2049];
-    while(!stop.load(std::memory_order_relaxed)) {
+    while(!stop.load(std::memory_order_relaxed) && !down_.load()) {
         fd_set rd; FD_ZERO(&rd); FD_SET(sock_, &rd);
         timeval tv{0, 100000};
         int maxfd = 0;

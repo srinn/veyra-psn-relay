@@ -10,6 +10,8 @@
 namespace vpr {
 struct ServeOptions {
     bool dryRun = false;
+    // 자동 모드: 대기(PS5 휴식처럼 보임) → Veyra 깨우기·접속이 오면 통로를 열고, Veyra 가 끊으면 이 세션을 끝낸다
+    bool autoWait = false;
     std::string accessToken;              // 로그에 쓰지 않는다(길이만)
     std::string duidHex;
     std::array<std::uint8_t, 8> accountId{};
