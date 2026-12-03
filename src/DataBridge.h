@@ -1,4 +1,6 @@
 #pragma once
+#include <chrono>
+#include <deque>
 // 공식 Veyra 의 UDP(senkusha 9297·스트림 9296)를 홀펀칭 데이터 소켓 하나로 넘긴다.
 // 지연 원칙(스린 방침): 감싸지 않고, 큐·재정렬 없이 받은 버퍼를 곧바로 보낸다.
 #include <atomic>
@@ -34,9 +36,17 @@ public:
     void setStreamStartHook(std::function<void()> f) { onStream_ = std::move(f); }
     // 진단: 처음 maxPackets 개 패킷(방향·로컬 포트·크기·앞 16바이트)을 f 로 알린다
     void setTraceHook(std::function<void(const char*)> f, int maxPackets) { trace_ = std::move(f); traceLeft_ = maxPackets; }
+    // 스트림 문: 켜면 Veyra 의 첫 스트림 패킷부터 PS5 의 switch ACK(releaseStream) 까지 붙잡아 둔다(2초 넘으면 그냥 내보낸다)
+    void enableSwitchGate() { gate_ = true; }
+    void releaseStream() { released_.store(true); }
     // 진단: 스트림 포트 패킷 원본(dir 0=up 1=down)
     void setPacketHook(std::function<void(int, const char*, int)> f) { pkt_ = std::move(f); }
 private:
+    bool gate_ = false;
+    std::atomic<bool> released_{false};
+    std::deque<std::string> pending_;
+    std::chrono::steady_clock::time_point gateStart_{};
+    void flushPending(bool byTimeout);
     std::function<void(int, const char*, int)> pkt_;
     vpr_sock remote_;
     sockaddr_in peer_{};

@@ -52,6 +52,18 @@ void DataBridge::traceOne(const char* dir, int port, const char* b, int n) {
     trace_(line);
 }
 
+void DataBridge::flushPending(bool byTimeout) {
+    std::size_t n = pending_.size();
+    for(auto& pk : pending_) {
+        sendto(remote_, pk.data(), int(pk.size()), 0, reinterpret_cast<const sockaddr*>(&peer_), sizeof peer_);
+        ++stats_.up;
+        if(pkt_) pkt_(0, pk.data(), int(pk.size()));
+    }
+    pending_.clear();
+    released_.store(true);
+    if(trace_) { char l[96]; std::snprintf(l, sizeof l, "data stream gate released by=%s held=%zu", byTimeout ? "timeout" : "ps5_ack", n); trace_(l); }
+}
+
 void DataBridge::pump(std::atomic<bool>& stop) {
     if(!ok_) return;
     alignas(16) char buf[2048];
@@ -59,7 +71,11 @@ void DataBridge::pump(std::atomic<bool>& stop) {
     while(!stop.load(std::memory_order_relaxed)) {
         fd_set rd; FD_ZERO(&rd);
         FD_SET(remote_, &rd); FD_SET(local_[0], &rd); FD_SET(local_[1], &rd);
-        timeval tv{0, 200000};
+        if(!pending_.empty()) {
+            bool ack = released_.load();
+            if(ack || clk::now() - gateStart_ > std::chrono::milliseconds(2000)) flushPending(!ack);
+        }
+        timeval tv{0, pending_.empty() ? 200000 : 1000};
         int maxfd = 0;
 #ifndef _WIN32
         maxfd = std::max({int(remote_), int(local_[0]), int(local_[1])}) + 1;
@@ -74,6 +90,12 @@ void DataBridge::pump(std::atomic<bool>& stop) {
             auto t0 = clk::now();
             client_[i] = from; haveClient_[i] = true; phase_ = i;
             if(i == 0 && !streamSeen_) { streamSeen_ = true; if(onStream_) onStream_(); }
+            if(i == 0 && gate_ && !released_.load()) {
+                if(pending_.empty()) gateStart_ = clk::now();
+                if(pending_.size() < 256) pending_.emplace_back(buf, std::size_t(n));
+                traceOne("hold", i, buf, n);
+                continue;
+            }
             sendto(remote_, buf, n, 0, reinterpret_cast<const sockaddr*>(&peer_), sizeof peer_);
             ++stats_.up;
             traceOne("up", i, buf, n);

@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <functional>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -40,6 +41,8 @@ public:
     void setMorning(const std::array<std::uint8_t, 16>& m) { morning_ = m; haveMorning_ = true; }
     // 진단: BIG 패킷 안의 Base64 런치스펙을 rpcrypt(카운터 0)로 풀어 JSON 으로 돌려준다. 못 찾으면 빈 문자열
     std::string decodeLaunchSpec(const std::uint8_t* p, std::size_t n) const;
+    // PS5 가 switch-to-stream 을 받아들였다(ctrl 0x34)고 알릴 곳. 원본은 이 ACK 를 받은 뒤에야 스트림 takion 을 연다
+    void setSwitchAckHook(std::function<void()> f) { std::lock_guard<std::mutex> l(hookMu_); onSwitchAck_ = std::move(f); }
     void setSessionRewrite(std::string hostPort, std::string keyHex) { hostPort_ = std::move(hostPort); keyHex_ = std::move(keyHex); }
 private:
     bool handshake(std::uint16_t* remoteCounter = nullptr);
@@ -57,6 +60,8 @@ private:
     bool haveMorning_ = false, haveNonce_ = false, cryptReady_ = false;
     void* rpcrypt_ = nullptr;           // ChiakiRPCrypt*
     std::uint64_t veyraCounter_ = 0;
+    std::mutex hookMu_;
+    std::function<void()> onSwitchAck_;
     std::uint64_t droppedCtrl_ = 0;     // 실험: 넘기지 않은 Veyra ctrl 메시지 수(나가는 카운터에서 뺀다)
     std::vector<unsigned> dropTypes_;   // 실험: 넘기지 않을 ctrl 종류
     int recryptLogged_ = 0;

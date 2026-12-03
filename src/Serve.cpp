@@ -312,6 +312,12 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
             }
             data = std::make_unique<DataBridge>(remote, peer, o.bindIp, o.streamPort, o.senkushaPort);
             if(!data->ok()) { rc = fail("data bind"); break; }
+            if(!o.dryRun) {
+                data->enableSwitchGate();
+                auto* rtg = static_cast<RudpCtrlTransport*>(tr.get());
+                DataBridge* dg = data.get();
+                rtg->setSwitchAckHook([dg] { dg->releaseStream(); });
+            }
             data->setStreamStartHook([&] { log.line("data switch-to-stream"); ctrl.notifyStreamStart(); streamSeen = true; });
             data->setTraceHook([&log](const char* l) { log.line("%s", l); }, 200);
             {
@@ -344,6 +350,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if(loopSess) { log.line("loopback=end connected=%d quit=%d", loopCtx.connected ? 1 : 0, loopCtx.quit ? 1 : 0); chiaki_session_stop(loopSess.get()); chiaki_session_join(loopSess.get()); chiaki_session_fini(loopSess.get()); loopSess.reset(); }
+    if(!o.dryRun && tr) static_cast<RudpCtrlTransport*>(tr.get())->setSwitchAckHook({});
     stop = true;
     if(tData.joinable()) tData.join();
     tCtrl.join(); tDisc.join();

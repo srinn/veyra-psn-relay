@@ -184,7 +184,7 @@ bool RudpCtrlTransport::httpExchange(const std::uint8_t* d, std::size_t n, bool 
         {
             // 실험: Veyra 만 보내는 ctrl 0x11 을 PS5 로 넘기지 않는다(원본 chiaki 는 보내지 않는다).
             // drop_ctrl.txt(실행 폴더)에 16진 종류를 적으면 그것으로 바꾼다. 'none' 이면 끈다.
-            dropTypes_ = {0x11};
+            dropTypes_.clear(); // 0x11 은 원인이 아니었다(16차) — 기본은 모두 넘긴다
             if(FILE* f = std::fopen("drop_ctrl.txt", "r")) {
                 char line[256] = {0}; std::size_t got = std::fread(line, 1, sizeof line - 1, f); std::fclose(f); line[got] = 0;
                 dropTypes_.clear();
@@ -276,6 +276,11 @@ int RudpCtrlTransport::recv(std::uint8_t* out, std::size_t cap, int timeoutMs) {
         int off = (st == 0x12 || st == 0x26 || st == 0x36 || st == 0x02) ? dataOffset(st) : 4;
         if(cur->data_size < std::size_t(off) + 8) continue;
         std::uint32_t plen = be32(cur->data + off);
+        if(cur->data_size - off - 8 == plen && be16(cur->data + off + 4) == 0x34) {
+            CHIAKI_LOGI(rudpLog(), "vpr: ps5 switch-to-stream ack (ctrl 0x34)");
+            std::function<void()> f; { std::lock_guard<std::mutex> l(hookMu_); f = onSwitchAck_; }
+            if(f) f();
+        }
         if(cryptReady_ && plen > 0 && cur->data_size - off - 8 == plen) {
             std::uint16_t ty = be16(cur->data + off + 4);
             if(remoteLogged_ < 12) { ++remoteLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ps5 ctrl type=0x%x len=%u counter=%llu plain=%s", unsigned(ty), unsigned(plen), (unsigned long long)remoteCounter_, plainHex(rpcrypt_, remoteCounter_, cur->data + off + 8, plen).c_str()); }
