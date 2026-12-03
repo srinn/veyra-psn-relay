@@ -292,7 +292,8 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
                             std::string js = rtp->decodeLaunchSpec(reinterpret_cast<const std::uint8_t*>(b), std::size_t(n));
                             if(!js.empty()) { ++*lsDone; for(std::size_t o2 = 0; o2 < js.size(); o2 += 700) log.line("vpr: launchspec len=%zu at=%zu %s", js.size(), o2, js.substr(o2, 700).c_str()); }
                         }
-                        if(*upHex < 6 && n <= 200) { ++*upHex; log.line("vpr: hex up n=%d %s", n, hex(b, n).c_str()); }
+                        if(n > 200 && *upHex < 100) { *upHex += 50; std::string hx = hex(b, n); for(std::size_t o3 = 0; o3 < hx.size(); o3 += 900) log.line("vpr: hex bigup n=%d at=%zu %s", n, o3, hx.substr(o3, 900).c_str()); }
+                        if(*upHex % 50 < 6 && n <= 200) { ++*upHex; log.line("vpr: hex up n=%d %s", n, hex(b, n).c_str()); }
                     } else if(*downHex < 8 && n <= 400) { ++*downHex; log.line("vpr: hex down n=%d %s", n, hex(b, n).c_str()); }
                 });
             }
