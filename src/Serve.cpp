@@ -263,6 +263,28 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     std::thread tCtrl([&] { ctrl.pump(stop); });
     std::thread tDisc([&] { disc.pump(stop); });
     log.line("serve=ready ctrl=%u stream=%u senkusha=%u discovery=%u", o.ctrlPort, o.streamPort, o.senkushaPort, o.discoveryPort);
+    // ── 진단: 로그 폴더에 loopback_test 가 있으면, 원본 chiaki 를 'LAN 클라이언트'로 127.0.0.1(이 중계)에 붙인다.
+    //    Veyra 와 똑같은 길(중계의 세션 요청·ctrl 다시 암호화·데이터 중계)을 원본 클라이언트로 재현해, 실패가 중계 탓인지 Veyra 탓인지 가른다.
+    NativeCtx loopCtx; loopCtx.log = &log;
+    std::unique_ptr<ChiakiSession> loopSess;
+    if(!o.dryRun && std::filesystem::exists(o.logDir / "loopback_test")) {
+        ChiakiConnectInfo lci; std::memset(&lci, 0, sizeof lci);
+        lci.ps5 = true; lci.host = "127.0.0.1";
+        chiaki_connect_video_profile_preset(&lci.video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_1080p, CHIAKI_VIDEO_FPS_PRESET_60);
+        lci.video_profile.bitrate = 15000;
+        lci.enable_dualsense = true;
+        std::memcpy(lci.regist_key, rr.keys.registKey.data(), 16);
+        std::memcpy(lci.morning, rr.keys.morning.data(), 16);
+        lci.packet_loss_max = 0.05;
+        loopSess = std::make_unique<ChiakiSession>();
+        if(chiaki_session_init(loopSess.get(), &lci, vprChiakiLog()) != CHIAKI_ERR_SUCCESS) { log.line("loopback=init_fail"); loopSess.reset(); }
+        else {
+            chiaki_session_set_event_cb(loopSess.get(), nativeEvent, &loopCtx);
+            if(chiaki_session_start(loopSess.get()) != CHIAKI_ERR_SUCCESS) { log.line("loopback=start_fail"); chiaki_session_fini(loopSess.get()); loopSess.reset(); }
+            else log.line("loopback=started (원본 chiaki LAN 클라이언트 → 127.0.0.1 중계)");
+        }
+    }
+
 
     // 6) 데이터 중계: ctrl 이 열린 뒤 DATA 구멍을 뚫고 붙인다
     std::unique_ptr<DataBridge> data; std::thread tData;
@@ -321,6 +343,7 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+    if(loopSess) { log.line("loopback=end connected=%d quit=%d", loopCtx.connected ? 1 : 0, loopCtx.quit ? 1 : 0); chiaki_session_stop(loopSess.get()); chiaki_session_join(loopSess.get()); chiaki_session_fini(loopSess.get()); loopSess.reset(); }
     stop = true;
     if(tData.joinable()) tData.join();
     tCtrl.join(); tDisc.join();
