@@ -37,6 +37,8 @@ public:
     bool punchData();
     session_t* session() const { return session_; }
     rudp_t* rudp() const { return rudp_; }
+    // 진단(native): chiaki 세션이 홀펀칭 세션을 넘겨받아 직접 끝낸다. 우리 rudp 는 FINISH 를 보내지 않게 닫지 않고 놓는다
+    void release() { session_ = nullptr; rudp_ = nullptr; }
 private:
     session_t* session_ = nullptr;
     rudp_t* rudp_ = nullptr;

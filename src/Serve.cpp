@@ -9,6 +9,8 @@
 #include "PsnRegist.h"
 #include "RudpCtrlTransport.h"
 #include <chiaki/remote/holepunch.h>
+#include <condition_variable>
+#include <chiaki/session.h>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -99,6 +101,54 @@ struct DryRegistBackend : RegistBackend {
 };
 }
 
+// ── 진단: chiaki-ng 원본 세션 흐름(자체 regist → 세션 요청 → ctrl → data 펀칭 → 스트림)을 그대로 돌린다.
+//    로그 폴더에 native_test 파일이 있을 때만. Veyra 중계와 비교해 어디서 갈리는지 보려는 것이다.
+namespace {
+struct NativeCtx { Log* log = nullptr; std::mutex mu; std::condition_variable cv; bool quit = false; bool connected = false; };
+void nativeEvent(ChiakiEvent* e, void* user) {
+    auto* c = static_cast<NativeCtx*>(user);
+    switch(e->type) {
+    case CHIAKI_EVENT_CONNECTED:
+        c->log->line("native event=connected");
+        { std::lock_guard<std::mutex> l(c->mu); c->connected = true; } c->cv.notify_all(); break;
+    case CHIAKI_EVENT_QUIT:
+        c->log->line("native event=quit reason=%s detail=%s", chiaki_quit_reason_string(e->quit.reason), e->quit.reason_str ? e->quit.reason_str : "");
+        { std::lock_guard<std::mutex> l(c->mu); c->quit = true; } c->cv.notify_all(); break;
+    case CHIAKI_EVENT_HOLEPUNCH:
+        c->log->line("native event=holepunch finished=%d", e->data_holepunch.finished ? 1 : 0); break;
+    case CHIAKI_EVENT_LOGIN_PIN_REQUEST:
+        c->log->line("native event=login_pin_request"); break;
+    default:
+        c->log->line("native event=%d", int(e->type)); break;
+    }
+}
+int runNativeProbe(HolepunchLink& link, const ServeOptions& o, Log& log, std::atomic<bool>& stop) {
+    ChiakiConnectInfo ci; std::memset(&ci, 0, sizeof ci);
+    ci.ps5 = true; ci.host = "127.0.0.1";
+    chiaki_connect_video_profile_preset(&ci.video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_720p, CHIAKI_VIDEO_FPS_PRESET_30);
+    ci.holepunch_session = link.session();
+    std::memcpy(ci.psn_account_id, o.accountId.data(), sizeof ci.psn_account_id < o.accountId.size() ? sizeof ci.psn_account_id : o.accountId.size());
+    ci.packet_loss_max = 0.05;
+    auto sess = std::make_unique<ChiakiSession>();
+    if(chiaki_session_init(sess.get(), &ci, vprChiakiLog()) != CHIAKI_ERR_SUCCESS) { log.line("error=native init"); return 2; }
+    link.release();
+    NativeCtx ctx; ctx.log = &log;
+    chiaki_session_set_event_cb(sess.get(), nativeEvent, &ctx);
+    if(chiaki_session_start(sess.get()) != CHIAKI_ERR_SUCCESS) { log.line("error=native start"); chiaki_session_fini(sess.get()); return 2; }
+    log.line("native=started");
+    auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    {
+        std::unique_lock<std::mutex> l(ctx.mu);
+        while(!ctx.quit && !stop.load() && std::chrono::steady_clock::now() < until) ctx.cv.wait_for(l, std::chrono::milliseconds(200));
+    }
+    log.line("native=end connected=%d quit=%d", ctx.connected ? 1 : 0, ctx.quit ? 1 : 0);
+    chiaki_session_stop(sess.get());
+    chiaki_session_join(sess.get());
+    chiaki_session_fini(sess.get());
+    return ctx.connected ? 0 : 2;
+}
+}
+
 int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
     ServeOptions o = in;
 #ifdef _WIN32
@@ -149,6 +199,10 @@ int runServe(const ServeOptions& in, std::atomic<bool>& stop) {
         if(!lr.ok) { log.line("link=failed stage=%s", lr.stage.c_str()); return fail(lr.error); }
     }
     log.line("link=open");
+    if(!o.dryRun && std::filesystem::exists(o.logDir / "native_test")) {
+        log.line("native=on (logs\\native_test 있음: chiaki 원본 흐름 진단)");
+        return runNativeProbe(*link, o, log, stop);
+    }
     // 2) 재등록
     std::unique_ptr<RegistBackend> rb = o.dryRun ? std::unique_ptr<RegistBackend>(new DryRegistBackend)
                                                  : makeChiakiRegistBackend(link->session(), link->rudp());
