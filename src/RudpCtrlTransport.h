@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 // CtrlBridge 의 RUDP 통로 — chiaki rudp_t 위에 PSN 경로 규칙(session.c·ctrl.c)대로 싣는다.
 //  SessionHttp: INIT/COOKIE → HTTP 머리 주고받기 → ACK/FINISH
 //  CtrlHttp   : INIT/COOKIE → HTTP 머리 주고받기 → ACK, 그 뒤로 ctrl 수신을 연다
@@ -18,6 +19,7 @@ namespace vpr {
 // RP-Registkey 를 이번 재등록 키로 바꾼다. keyMatched 에는 원래 키가 이번 키와 같았는지 넣는다(-1 = 머리 없음).
 // PSN 경로 ctrl 암호 카운터 보정(chiaki ctrl.c 1347행: PS5+RUDP 면 ctrl 요청 뒤 crypt_counter_local 을 한 칸 건너뛴다).
 // Veyra(LAN 규칙)가 counter 로 암호화한 ctrl 메시지(머리 8 + payload)를 counter+1 로 다시 암호화한다. rpcrypt 는 ChiakiRPCrypt*
+bool recryptCtrlMessageTo(void* rpcrypt, std::uint64_t from, std::uint64_t to, std::uint8_t* msg, std::size_t n);
 bool recryptCtrlMessage(void* rpcrypt, std::uint64_t counter, std::uint8_t* msg, std::size_t n);
 // ctrl 요청 머리 중 암호화된 RP 머리(Auth·Did·OSType·StartBitrate·StreamingType) 수 = Veyra 가 쓴 카운터 수
 int countEncryptedCtrlHeaders(const std::string& req);
@@ -55,6 +57,8 @@ private:
     bool haveMorning_ = false, haveNonce_ = false, cryptReady_ = false;
     void* rpcrypt_ = nullptr;           // ChiakiRPCrypt*
     std::uint64_t veyraCounter_ = 0;
+    std::uint64_t droppedCtrl_ = 0;     // 실험: 넘기지 않은 Veyra ctrl 메시지 수(나가는 카운터에서 뺀다)
+    std::vector<unsigned> dropTypes_;   // 실험: 넘기지 않을 ctrl 종류
     int recryptLogged_ = 0;
     std::uint64_t remoteCounter_ = 0;  // 진단: PS5→Veyra ctrl 평문 확인용
     int remoteLogged_ = 0;

@@ -601,6 +601,8 @@ int main(int argc, char** argv) {
         bool same = std::memcmp(back, plain, 4) == 0;
         std::uint8_t bad[12] = {0x00, 0x00, 0x00, 0x09, 0x09, 0x10, 0x00, 0x00};
         bool rejectShort = !recryptCtrlMessage(&rp, 5, bad, sizeof bad) && !recryptCtrlMessage(nullptr, 5, msg, sizeof msg);
+        bool rejectToNull = !recryptCtrlMessageTo(nullptr, 5, 7, msg, sizeof msg);
+        if(!rejectToNull) { std::printf("recryptTo null not rejected\n"); return 1; }
         std::string req = "GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\nHost: x\r\nRP-Auth: a\r\nRP-Version: 1.0\r\nRP-Did: b\r\nRP-OSType: c\r\nRP-ConPath: 1\r\nRP-StartBitrate: d\r\nRP-StreamingType: e\r\n\r\n";
         bool countOk = countEncryptedCtrlHeaders(req) == 5 && countEncryptedCtrlHeaders("GET / HTTP/1.1\r\n\r\n") == 0;
         std::uint8_t nn[16];

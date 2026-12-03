@@ -10,6 +10,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <cstdlib>
 #include <vector>
 
 namespace vpr {
@@ -70,13 +72,16 @@ std::string RudpCtrlTransport::decodeLaunchSpec(const std::uint8_t* p, std::size
 }
 
 bool recryptCtrlMessage(void* rpcrypt, std::uint64_t counter, std::uint8_t* msg, std::size_t n) {
+    return recryptCtrlMessageTo(rpcrypt, counter, counter + 1, msg, n);
+}
+bool recryptCtrlMessageTo(void* rpcrypt, std::uint64_t counter, std::uint64_t to, std::uint8_t* msg, std::size_t n) {
     if(!rpcrypt || !msg || n < 8) return false;
     std::uint32_t plen = (std::uint32_t(msg[0]) << 24) | (std::uint32_t(msg[1]) << 16) | (std::uint32_t(msg[2]) << 8) | msg[3];
     if(plen == 0 || std::size_t(plen) + 8 > n) return false;
     auto* rp = static_cast<ChiakiRPCrypt*>(rpcrypt);
     std::vector<std::uint8_t> plain(plen);
     if(chiaki_rpcrypt_decrypt(rp, counter, msg + 8, plain.data(), plen) != CHIAKI_ERR_SUCCESS) return false;
-    return chiaki_rpcrypt_encrypt(rp, counter + 1, plain.data(), msg + 8, plen) == CHIAKI_ERR_SUCCESS;
+    return chiaki_rpcrypt_encrypt(rp, to, plain.data(), msg + 8, plen) == CHIAKI_ERR_SUCCESS;
 }
 
 int countEncryptedCtrlHeaders(const std::string& req) {
@@ -175,7 +180,19 @@ bool RudpCtrlTransport::httpExchange(const std::uint8_t* d, std::size_t n, bool 
     if(isCtrl && haveNonce_ && haveMorning_ && std::string(buf, received).find(" 200 ") != std::string::npos) {
         if(!rpcrypt_) rpcrypt_ = new ChiakiRPCrypt;
         chiaki_rpcrypt_init_auth(static_cast<ChiakiRPCrypt*>(rpcrypt_), CHIAKI_TARGET_PS5_1, nonce_.data(), morning_.data());
-        veyraCounter_ = std::uint64_t(encHeaders); cryptReady_ = true; recryptLogged_ = 0;
+        veyraCounter_ = std::uint64_t(encHeaders); cryptReady_ = true; recryptLogged_ = 0; droppedCtrl_ = 0;
+        {
+            // 실험: Veyra 만 보내는 ctrl 0x11 을 PS5 로 넘기지 않는다(원본 chiaki 는 보내지 않는다).
+            // drop_ctrl.txt(실행 폴더)에 16진 종류를 적으면 그것으로 바꾼다. 'none' 이면 끈다.
+            dropTypes_ = {0x11};
+            if(FILE* f = std::fopen("drop_ctrl.txt", "r")) {
+                char line[256] = {0}; std::size_t got = std::fread(line, 1, sizeof line - 1, f); std::fclose(f); line[got] = 0;
+                dropTypes_.clear();
+                if(!std::strstr(line, "none")) { char* q = line; while(*q) { char* e = nullptr; unsigned long v = std::strtoul(q, &e, 16); if(e == q) { ++q; continue; } dropTypes_.push_back(unsigned(v)); q = e; } }
+            }
+            std::string dl; char tb[16]; for(unsigned t : dropTypes_) { std::snprintf(tb, sizeof tb, "0x%x ", t); dl += tb; }
+            CHIAKI_LOGI(rudpLog(), "vpr: ctrl drop types=%s", dl.empty() ? "none" : dl.c_str());
+        }
         remoteCounter_ = std::string(buf, received).find("RP-Server-Type") != std::string::npos ? 1 : 0; remoteLogged_ = 0;
         CHIAKI_LOGI(rudpLog(), "vpr: ctrl crypt fix ready start_counter=%d", encHeaders);
     } else if(isCtrl) {
@@ -205,9 +222,16 @@ bool RudpCtrlTransport::send(CtrlKind k, const std::uint8_t* d, std::size_t n) {
             if(plen > 0) {
                 // LOGIN_PIN_REP(0x8004)는 원본도 PSN 에서 LAN 과 같은 카운터를 쓴다
                 std::string plainVeyra = plainHex(rpcrypt_, veyraCounter_, m.data() + 8, plen);
-                bool ok = type == 0x8004 ? true : recryptCtrlMessage(rpcrypt_, veyraCounter_, m.data(), m.size());
+                bool drop = false; for(unsigned t : dropTypes_) if(t == type) drop = true;
+                if(drop) {
+                    CHIAKI_LOGI(rudpLog(), "vpr: ctrl drop veyra type=0x%x len=%u at=%llu plain=%s", unsigned(type), unsigned(plen), (unsigned long long)veyraCounter_, plainVeyra.c_str());
+                    ++veyraCounter_; ++droppedCtrl_;
+                    return true;
+                }
+                std::uint64_t outCtr = veyraCounter_ + (type == 0x8004 ? 0 : 1) - droppedCtrl_;
+                bool ok = outCtr == veyraCounter_ ? true : recryptCtrlMessageTo(rpcrypt_, veyraCounter_, outCtr, m.data(), m.size());
                 if(recryptLogged_ < 12) CHIAKI_LOGI(rudpLog(), "vpr: veyra ctrl type=0x%x plain_at_%llu=%s", unsigned(type), (unsigned long long)veyraCounter_, plainVeyra.c_str());
-                if(recryptLogged_ < 12) { ++recryptLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ctrl recrypt type=0x%x len=%u counter=%llu->%llu ok=%d plain_now=%s", unsigned(type), unsigned(plen), (unsigned long long)veyraCounter_, (unsigned long long)(veyraCounter_ + (type == 0x8004 ? 0 : 1)), ok ? 1 : 0, plainHex(rpcrypt_, veyraCounter_ + (type == 0x8004 ? 0 : 1), m.data() + 8, plen).c_str()); }
+                if(recryptLogged_ < 12) { ++recryptLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ctrl recrypt type=0x%x len=%u counter=%llu->%llu ok=%d plain_now=%s", unsigned(type), unsigned(plen), (unsigned long long)veyraCounter_, (unsigned long long)outCtr, ok ? 1 : 0, plainHex(rpcrypt_, outCtr, m.data() + 8, plen).c_str()); }
                 ++veyraCounter_;
             }
         }
