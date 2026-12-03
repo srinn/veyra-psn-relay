@@ -54,5 +54,7 @@ private:
     void* rpcrypt_ = nullptr;           // ChiakiRPCrypt*
     std::uint64_t veyraCounter_ = 0;
     int recryptLogged_ = 0;
+    std::uint64_t remoteCounter_ = 0;  // 진단: PS5→Veyra ctrl 평문 확인용
+    int remoteLogged_ = 0;
 };
 }

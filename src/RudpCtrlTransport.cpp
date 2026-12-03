@@ -8,6 +8,7 @@
 #include <chiaki/common.h>
 #include <chiaki/stoppipe.h>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -28,6 +29,19 @@ bool ieq(const std::string& a, const char* b) {
 }
 std::string lower(std::string s) { for(auto& c : s) if(c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
 std::string trim(std::string s) { while(!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(0, 1); while(!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back(); return s; }
+}
+
+namespace {
+// 진단: rpcrypt 로 풀어 본 앞 8바이트(키·카운터 검증용, 비밀값이 아니다 — ctrl 메시지 평문)
+std::string plainHex(void* rp, std::uint64_t ctr, const std::uint8_t* p, std::size_t n) {
+    if(!rp || !p || n == 0) return "-";
+    std::size_t k = n < 8 ? n : 8;
+    std::vector<std::uint8_t> tmp(p, p + n), out(n);
+    if(chiaki_rpcrypt_decrypt(static_cast<ChiakiRPCrypt*>(rp), ctr, tmp.data(), out.data(), n) != CHIAKI_ERR_SUCCESS) return "err";
+    std::string r; char b[4];
+    for(std::size_t i = 0; i < k; ++i) { std::snprintf(b, sizeof b, "%02x", out[i]); r += b; }
+    return r;
+}
 }
 
 bool recryptCtrlMessage(void* rpcrypt, std::uint64_t counter, std::uint8_t* msg, std::size_t n) {
@@ -137,6 +151,7 @@ bool RudpCtrlTransport::httpExchange(const std::uint8_t* d, std::size_t n, bool 
         if(!rpcrypt_) rpcrypt_ = new ChiakiRPCrypt;
         chiaki_rpcrypt_init_auth(static_cast<ChiakiRPCrypt*>(rpcrypt_), CHIAKI_TARGET_PS5_1, nonce_.data(), morning_.data());
         veyraCounter_ = std::uint64_t(encHeaders); cryptReady_ = true; recryptLogged_ = 0;
+        remoteCounter_ = std::string(buf, received).find("RP-Server-Type") != std::string::npos ? 1 : 0; remoteLogged_ = 0;
         CHIAKI_LOGI(rudpLog(), "vpr: ctrl crypt fix ready start_counter=%d", encHeaders);
     } else if(isCtrl) {
         CHIAKI_LOGW(rudpLog(), "vpr: ctrl crypt fix NOT ready nonce=%d morning=%d", haveNonce_ ? 1 : 0, haveMorning_ ? 1 : 0);
@@ -164,8 +179,10 @@ bool RudpCtrlTransport::send(CtrlKind k, const std::uint8_t* d, std::size_t n) {
             std::uint16_t type = std::uint16_t((m[4] << 8) | m[5]);
             if(plen > 0) {
                 // LOGIN_PIN_REP(0x8004)는 원본도 PSN 에서 LAN 과 같은 카운터를 쓴다
+                std::string plainVeyra = plainHex(rpcrypt_, veyraCounter_, m.data() + 8, plen);
                 bool ok = type == 0x8004 ? true : recryptCtrlMessage(rpcrypt_, veyraCounter_, m.data(), m.size());
-                if(recryptLogged_ < 12) { ++recryptLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ctrl recrypt type=0x%x len=%u counter=%llu->%llu ok=%d", unsigned(type), unsigned(plen), (unsigned long long)veyraCounter_, (unsigned long long)(veyraCounter_ + (type == 0x8004 ? 0 : 1)), ok ? 1 : 0); }
+                if(recryptLogged_ < 12) CHIAKI_LOGI(rudpLog(), "vpr: veyra ctrl type=0x%x plain_at_%llu=%s", unsigned(type), (unsigned long long)veyraCounter_, plainVeyra.c_str());
+                if(recryptLogged_ < 12) { ++recryptLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ctrl recrypt type=0x%x len=%u counter=%llu->%llu ok=%d plain_now=%s", unsigned(type), unsigned(plen), (unsigned long long)veyraCounter_, (unsigned long long)(veyraCounter_ + (type == 0x8004 ? 0 : 1)), ok ? 1 : 0, plainHex(rpcrypt_, veyraCounter_ + (type == 0x8004 ? 0 : 1), m.data() + 8, plen).c_str()); }
                 ++veyraCounter_;
             }
         }
@@ -210,6 +227,11 @@ int RudpCtrlTransport::recv(std::uint8_t* out, std::size_t cap, int timeoutMs) {
         int off = (st == 0x12 || st == 0x26 || st == 0x36 || st == 0x02) ? dataOffset(st) : 4;
         if(cur->data_size < std::size_t(off) + 8) continue;
         std::uint32_t plen = be32(cur->data + off);
+        if(cryptReady_ && plen > 0 && cur->data_size - off - 8 == plen) {
+            std::uint16_t ty = be16(cur->data + off + 4);
+            if(remoteLogged_ < 12) { ++remoteLogged_; CHIAKI_LOGI(rudpLog(), "vpr: ps5 ctrl type=0x%x len=%u counter=%llu plain=%s", unsigned(ty), unsigned(plen), (unsigned long long)remoteCounter_, plainHex(rpcrypt_, remoteCounter_, cur->data + off + 8, plen).c_str()); }
+            ++remoteCounter_;
+        }
         if(cur->data_size - off - 8 == plen) got.append(reinterpret_cast<const char*>(cur->data + off), cur->data_size - off);
     }
     chiaki_rudp_message_pointers_free(&msg); // 하위 메시지 사슬까지 푼다
